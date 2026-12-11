@@ -1538,6 +1538,7 @@ async function sendTgCategoryMenu(cfg, chatId, editMsgId) {
     [tgBtn('🏺 Sicbo (4 Sảnh)', 'tg:cat:sicbo', 'primary')],
     [tgBtn('🃏 Baccarat Live', 'tg:game:baccarat', 'primary'), tgBtn('🎟️ Xổ Số 3 Miền', 'tg:game:xoso', 'primary')],
     [tgBtn('🔥 Auto Cược LC79', 'tg:autobet', 'success'), tgBtn('🔬 Phân tích Hash', 'tg:ask:hash', 'primary')],
+    ...(((process.env.RENDER_ORIGIN || process.env.PUBLIC_URL || '').trim()) ? [[tgUrlBtn('🌐 Web 200 phiên (Admin)', (process.env.RENDER_ORIGIN || process.env.PUBLIC_URL).trim().replace(/\/$/, '') + '/lich-su', 'primary')]] : []),
     [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]
   ];
   await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text, reply_markup: { inline_keyboard: kb } }, editMsgId);
@@ -1701,12 +1702,10 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo) {
     out = lines.join('\n');
   }
   const backCat = (gameId === 'baccarat' || gameId === 'xoso') ? 'tg:cats' : ('tg:cat:' + (GAMES[gameId].category || 'taixiu'));
-  const pubBase = (process.env.RENDER_ORIGIN || process.env.PUBLIC_URL || '').trim().replace(/\/$/, '');
   const kb = isDemo
     ? [[tgBtn('💎 Mua Gói VIP', 'tg:shop', 'success'), tgBtn('🎁 Nhập Giftcode', 'tg:ask:gift', 'primary')], [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]]
     : [
         [tgBtn('🔄 Làm mới', 'tg:game:' + gameId, 'success'), tgBtn('⬅️ Quay lại', backCat, 'danger')],
-        ...((pubBase && gameId !== 'baccarat' && gameId !== 'xoso') ? [[tgUrlBtn('📊 Xem 200 phiên', pubBase + '/lich-su?game=' + encodeURIComponent(gameId), 'primary')]] : []),
         ...(gameId === 'lc79' ? [[tgBtn('🔥 Auto Cược LC79', 'tg:autobet', 'success')]] : []),
         [tgBtn('🏠 Menu chính', 'tg:home', 'primary')]
       ];
