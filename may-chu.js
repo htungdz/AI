@@ -79,13 +79,6 @@ const GAMES = {
       tx: { url: 'https://drinks-architect-alert-cave.trycloudflare.com/tx', kind: 'auto', fetchGap: 3000, timeout: 22000 }
     }
   },
-  tik88: {
-    name: 'TIK88', category: 'taixiu', play: 'https://play.tik88.cloud/',
-    feeds: {
-      md5: { url: 'https://scanners-tones-considering-maybe.trycloudflare.com/api/txmd5', kind: 'auto', fetchGap: 3000, timeout: 22000 },
-      tx: { url: 'https://scanners-tones-considering-maybe.trycloudflare.com/api/tx', kind: 'auto', fetchGap: 3000, timeout: 22000 }
-    }
-  },
   hitclub: {
     name: 'HITCLUB', category: 'taixiu', play: 'https://web.hitclub.win/',
     feeds: {
@@ -766,10 +759,16 @@ async function deleteTgMsgSafe(token, chatId, msgId) {
 
 async function sendFreshTgMessage(cfg, chatId, payload, explicitOldMsgId) {
   const key = String(chatId);
-  const prevId = tgLastMsgByChat.get(key);
-  if (explicitOldMsgId) await deleteTgMsgSafe(cfg.token, chatId, explicitOldMsgId);
-  if (prevId && prevId !== explicitOldMsgId) await deleteTgMsgSafe(cfg.token, chatId, prevId);
-  const method = payload && payload.photo ? 'sendPhoto' : 'sendMessage';
+  const isPhoto = !!(payload && payload.photo);
+  if (explicitOldMsgId && !isPhoto) {
+    const editPayload = Object.assign({}, payload, { chat_id: chatId, message_id: explicitOldMsgId });
+    const editRes = await tgApi(cfg.token, 'editMessageText', editPayload);
+    if (editRes && (editRes.ok || String(editRes.description || '').toLowerCase().includes('message is not modified'))) {
+      tgLastMsgByChat.set(key, explicitOldMsgId);
+      return editRes.ok ? editRes : { ok: true, result: { message_id: explicitOldMsgId } };
+    }
+  }
+  const method = isPhoto ? 'sendPhoto' : 'sendMessage';
   const sendPayload = Object.assign({}, payload, { chat_id: chatId });
   delete sendPayload.message_id;
   const res = await tgApi(cfg.token, method, sendPayload);
@@ -963,16 +962,39 @@ async function processBdsdText(rawText, meta) {
   return { ok: true, credited: true, username: (u ? u.username : ord.username), code: ord.code, amount: credit };
 }
 
+function normalizeToGramJsSession(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s[0] !== '1') return s;
+  try {
+    const b64 = s.slice(1).replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 ? '='.repeat(4 - (b64.length % 4)) : '';
+    const buf = Buffer.from(b64 + pad, 'base64');
+    // Telethon IPv4 StringSession: 1B dcId + 4B ip + 2B port + 256B authKey = 263 bytes
+    if (buf.length === 263) {
+      const dcId = buf[0];
+      const ipStr = buf[1] + '.' + buf[2] + '.' + buf[3] + '.' + buf[4];
+      const ipBuf = Buffer.from(ipStr, 'utf8');
+      const lenBuf = Buffer.alloc(2);
+      lenBuf.writeUInt16BE(ipBuf.length, 0);
+      const portBuf = buf.subarray(5, 7);
+      const keyBuf = buf.subarray(7, 263);
+      return '1' + Buffer.concat([Buffer.from([dcId]), lenBuf, ipBuf, portBuf, keyBuf]).toString('base64');
+    }
+  } catch (e) {}
+  return s;
+}
+
 async function startBdsdUserbot() {
   const apiId = Number(String(process.env.TG_API_ID || '').trim());
   const apiHash = String(process.env.TG_API_HASH || '').trim();
-  const sessionStr = String(process.env.TG_USER_SESSION || '').trim();
-  if (!Number.isFinite(apiId) || apiId <= 0 || !apiHash || !sessionStr) {
+  const rawSession = String(process.env.TG_USER_SESSION || '').trim();
+  if (!Number.isFinite(apiId) || apiId <= 0 || !apiHash || !rawSession) {
     bdsdStatus.configured = false;
     bdsdStatus.connected = false;
     return;
   }
   bdsdStatus.configured = true;
+  const sessionStr = normalizeToGramJsSession(rawSession);
 
   let TelegramClient, StringSession, NewMessage;
   try {
@@ -1001,14 +1023,25 @@ async function startBdsdUserbot() {
     bdsdStatus.username = (me && me.username) ? String(me.username) : String((me && me.id) || 'userbot');
     bdsdStatus.lastError = null;
 
+    await client.getDialogs({ limit: 50 }).catch(() => {});
     const targetClean = TG_BDSD_CHAT_ID.replace(/^-100/, '').replace(/^-/, '');
+
+    const handleMsgObj = async (msg, rawChatHint) => {
+      if (!msg) return;
+      const text = String(msg.message || msg.text || '').trim();
+      if (!text) return;
+      bdsdStatus.lastMsgAt = Date.now();
+      bdsdStatus.lastMsgPreview = text.slice(0, 80);
+      await processBdsdText(text, {
+        chatId: TG_BDSD_CHAT_ID || rawChatHint,
+        messageId: String(msg.id || '')
+      });
+    };
+
     client.addEventHandler(async (event) => {
       try {
         const msg = event && event.message;
         if (!msg) return;
-        const text = String(msg.message || msg.text || '').trim();
-        if (!text) return;
-
         const peer = msg.peerId || {};
         const rawChat = (event.chatId != null ? String(event.chatId) : '')
           || (peer.channelId != null ? String(peer.channelId) : '')
@@ -1016,17 +1049,26 @@ async function startBdsdUserbot() {
           || (peer.userId != null ? String(peer.userId) : '');
         const cleanChat = rawChat.replace(/^-100/, '').replace(/^-/, '');
         if (targetClean && cleanChat && cleanChat !== targetClean) return;
-
-        bdsdStatus.lastMsgAt = Date.now();
-        bdsdStatus.lastMsgPreview = text.slice(0, 80);
-        await processBdsdText(text, {
-          chatId: TG_BDSD_CHAT_ID || rawChat,
-          messageId: String(msg.id || '')
-        });
+        await handleMsgObj(msg, rawChat);
       } catch (e) {
         bdsdStatus.lastError = e && e.message ? e.message : String(e);
       }
     }, new NewMessage({}));
+
+    // Fallback poll mỗi 12s phòng trường hợp missed update từ bot bank trong nhóm
+    setInterval(async () => {
+      try {
+        bdsdStatus.lastPollAt = Date.now();
+        const targetId = Number(TG_BDSD_CHAT_ID);
+        if (!Number.isFinite(targetId)) return;
+        const msgs = await client.getMessages(targetId, { limit: 8 });
+        if (Array.isArray(msgs)) {
+          for (const m of msgs) await handleMsgObj(m, TG_BDSD_CHAT_ID);
+        }
+      } catch (e) {
+        bdsdStatus.lastError = e && e.message ? e.message : String(e);
+      }
+    }, 12000).unref();
   } catch (e) {
     bdsdStatus.connected = false;
     bdsdStatus.lastError = e && e.message ? e.message : String(e);
@@ -1082,15 +1124,8 @@ function getTgVipInfo(chatId) {
   }
   return { ok: false, botU: botU || null, planName: 'Chưa kích hoạt', allowAutoBet: false };
 }
-function buildTgMenuMarkup(chatId, cfg) {
-  const rows = [
-    [{ text: '🤖 Sảnh Game AI' }, { text: '🎁 Nhập Giftcode' }],
-    [{ text: '💎 Mua Gói VIP' }, { text: '🏦 Nạp Ví QR' }],
-    [{ text: '🔍 Phân Tích Hash' }, { text: '🔥 Auto Cược LC79' }],
-    [{ text: '👤 Hồ Sơ' }, { text: '💬 Hỗ Trợ' }]
-  ];
-  if (isTgAdmin(chatId, cfg)) rows.push([{ text: '🛠 Admin Panel' }]);
-  return { keyboard: rows, resize_keyboard: true };
+function buildTgMenuMarkup() {
+  return { remove_keyboard: true };
 }
 function extractHexHash(rawText) {
   const txt = String(rawText || '').trim();
@@ -1174,7 +1209,7 @@ function formatHashAnalysisTg(a) {
   const sideBadge = a.side === 'TÀI' ? '🔴 <b>TÀI</b>' : '🔵 <b>XỈU</b>';
   const shortH = a.hash.length > 36 ? (a.hash.slice(0, 16) + '…' + a.hash.slice(-16)) : a.hash;
   return [
-    '🔬 <b>PHÂN TÍCH MÃ HASH · BOT SPIDERMAN AI</b>',
+    '🔬 <b>PHÂN TÍCH MÃ HASH · SPIDERMAN AI</b>',
     '━━━━━━━━━━━━━━━━━━━━━━',
     '🏷️ Nhận diện mã: <b>' + escHtmlTg(a.type) + '</b>',
     '🔑 Chuỗi Hash: <code>' + escHtmlTg(shortH) + '</code>',
@@ -1277,7 +1312,7 @@ async function sendTgForceJoinPrompt(cfg, chatId, checkInfo, editMsgId) {
   kb.push([tgBtn('✅ Tôi đã tham gia · Kiểm tra ngay', 'tg:verify_join', 'success')]);
   const dispName = checkInfo.groupUsername || checkInfo.reqChat || '';
   const text = [
-    '🔒 <b>YÊU CẦU THAM GIA KÊNH / NHÓM SPIDERMAN</b>',
+    '🔒 <b>YÊU CẦU THAM GIA KÊNH / NHÓM SPIDERMAN AI</b>',
     '━━━━━━━━━━━━━━━━━━━━━━',
     '📢 Kênh / Nhóm: <b>' + escHtmlTg(dispName) + '</b>',
     '🆔 ID: <code>' + escHtmlTg(checkInfo.reqChat || '') + '</code>',
@@ -1299,7 +1334,7 @@ async function sendTgMainCard(cfg, chatId, editMsgId) {
   const chChat = sc.chatGroupUrl || process.env.TG_CHAT_GROUP || '@NHOMCHATSPIDERMAN';
   const chBill = sc.billChannelUrl || process.env.TG_BILL_CHANNEL || '@CHECKBILLSPIDERMAN';
   const text = [
-    '🌟 <b>BOT SPIDERMAN AI · v17.0</b>',
+    '🌟 <b>SPIDERMAN AI</b>',
     '⚡ <i>UY TÍN · TỐC ĐỘ · PHÂN TÍCH ĐA TẦNG</i>',
     '━━━━━━━━━━━━━━━━━━━━━━',
     '👋 Xin chào, <b>' + escHtmlTg(bu.tgName || ('User ' + chatId)) + '</b>!',
@@ -1319,7 +1354,7 @@ async function sendTgMainCard(cfg, chatId, editMsgId) {
   if (isTgAdmin(chatId, cfg)) kb.push([tgBtn('🛠 ADMIN PANEL', 'tg:adm:menu', 'danger')]);
   await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text, reply_markup: { inline_keyboard: kb } }, editMsgId);
 }
-async function sendTgNoVip(cfg, chatId) {
+async function sendTgNoVip(cfg, chatId, editMsgId) {
   const kb = [
     [tgBtn('💎 Mua Gói VIP Ngay', 'tg:shop', 'success'), tgBtn('🎁 Nhập Giftcode', 'tg:ask:gift', 'primary')],
     [tgBtn('🏦 Nạp Ví QR', 'tg:deposit', 'success'), tgBtn('🏠 Menu chính', 'tg:home', 'primary')]
@@ -1328,7 +1363,7 @@ async function sendTgNoVip(cfg, chatId) {
     parse_mode: 'HTML',
     text: '🔒 <b>TÀI KHOẢN CHƯA CÓ GÓI VIP</b>\n\n<blockquote>💡 Vui lòng <b>Mua Gói VIP</b> bằng số dư ví hoặc nhập <b>Giftcode</b> để mở khóa toàn bộ sảnh dự đoán AI, Baccarat Live, Xổ Số 3 Miền &amp; Auto Cược!</blockquote>',
     reply_markup: { inline_keyboard: kb }
-  }, null);
+  }, editMsgId);
 }
 function formatPkgShortLabel(pk) {
   if (pk.lifetime) return '♾️ Trọn đời';
@@ -1343,7 +1378,7 @@ async function sendTgShopMenu(cfg, chatId, editMsgId) {
   const pkgs = getPackages();
   const bal = Number(bu.walletBalance || 0).toLocaleString('vi-VN');
   const lines = [
-    '💎 <b>MUA GÓI TOOL VIP SPIDERMAN</b>',
+    '💎 <b>MUA GÓI VIP · SPIDERMAN AI</b>',
     '━━━━━━━━━━━━━━━━━━━━━━',
     '💰 Số dư ví hiện tại: <b>' + bal + ' VNĐ</b>',
     '✨ <i>Chọn gói VIP phù hợp bên dưới (Full AI + Auto Cược):</i>'
@@ -1598,17 +1633,20 @@ async function redeemTgGiftcode(chatId, rawInput) {
   };
 }
 async function sendTgCategoryMenu(cfg, chatId, editMsgId) {
+  const vip = getTgVipInfo(chatId);
+  if (!vip.ok) { await sendTgNoVip(cfg, chatId, editMsgId); return; }
+  const txCount = Object.keys(GAMES).filter((id) => (GAMES[id].category || 'taixiu') === 'taixiu').length;
+  const sbCount = Object.keys(GAMES).filter((id) => GAMES[id].category === 'sicbo').length;
   const text = [
-    '🎮 <b>BOT DỰ ĐOÁN AI — CHỌN DÒNG GAME</b>',
+    '🎮 <b>SPIDERMAN AI — CHỌN DÒNG GAME</b>',
     '━━━━━━━━━━━━━━━━━━━━━━',
     '<blockquote>💡 Chọn sảnh trò chơi bên dưới để xem tín hiệu phân tích cầu AI trực tiếp theo thời gian thực!</blockquote>'
   ].join('\n');
   const kb = [
-    [tgBtn('🎲 Tài Xỉu & MD5 (11 Sảnh)', 'tg:cat:taixiu', 'success')],
-    [tgBtn('🏺 Sicbo (4 Sảnh)', 'tg:cat:sicbo', 'primary')],
+    [tgBtn('🎲 Tài Xỉu & MD5 (' + txCount + ' Sảnh)', 'tg:cat:taixiu', 'success')],
+    [tgBtn('🏺 Sicbo (' + sbCount + ' Sảnh)', 'tg:cat:sicbo', 'primary')],
     [tgBtn('🃏 Baccarat Live', 'tg:game:baccarat', 'primary'), tgBtn('🎟️ Xổ Số 3 Miền', 'tg:game:xoso', 'primary')],
-    [tgBtn('🔥 Auto Cược LC79', 'tg:autobet', 'success'), tgBtn('🔬 Phân tích Hash', 'tg:ask:hash', 'primary')],
-    ...(((process.env.RENDER_ORIGIN || process.env.PUBLIC_URL || '').trim()) ? [[tgUrlBtn('🌐 Web 200 phiên (Admin)', (process.env.RENDER_ORIGIN || process.env.PUBLIC_URL).trim().replace(/\/$/, '') + '/lich-su', 'primary')]] : []),
+    [tgBtn('🔬 Phân tích Hash', 'tg:ask:hash', 'primary')],
     [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]
   ];
   await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text, reply_markup: { inline_keyboard: kb } }, editMsgId);
@@ -1633,50 +1671,85 @@ async function sendTgGameList(cfg, chatId, cat, editMsgId) {
   const title = cat === 'sicbo'
     ? '🏺 <b>CHỌN SẢNH SICBO</b>\n<blockquote>💡 Bấm vào sảnh bất kỳ để mở Card Dự Đoán AI &amp; theo dõi cầu 8 phiên gần nhất.</blockquote>'
     : '🎲 <b>CHỌN SẢNH TÀI XỈU / MD5</b>\n<blockquote>💡 Bấm vào sảnh bất kỳ để mở Card Dự Đoán AI &amp; hiệu suất thuật toán 50 phiên.</blockquote>';
-  const method = editMsgId ? 'editMessageText' : 'sendMessage';
-  const payload = { chat_id: chatId, parse_mode: 'HTML', text: title, reply_markup: { inline_keyboard: kb } };
-  if (editMsgId) payload.message_id = editMsgId;
-  await tgApi(cfg.token, method, payload);
+  await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: title, reply_markup: { inline_keyboard: kb } }, editMsgId);
 }
 function buildTgConfBar(pct) {
   const n = Math.max(0, Math.min(10, Math.round(Number(pct || 50) / 10)));
   return '▓'.repeat(n) + '░'.repeat(10 - n);
 }
-async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo) {
+async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selectedTable) {
   if (!isDemo) {
     const vip = getTgVipInfo(chatId);
     if (!vip.ok) { await sendTgNoVip(cfg, chatId); return; }
   }
   let out = '';
   if (gameId === 'baccarat') {
-    if (!isDemo) tgActiveGameWatch.set(String(chatId), { gameId: 'baccarat', at: Date.now() });
     await refreshBaccarat(false);
     const allTables = (baccaratCache && baccaratCache.tables) || [];
     const activeTables = allTables.filter(isActiveBaccaratTable);
+    const ranked = activeTables.slice().sort((a, b) => Number(b.beautyScore || b.pct || 0) - Number(a.beautyScore || a.pct || 0));
+    const goodTables = ranked.filter((t) => t.isGoodTable || Number(t.pct || 0) >= 66);
+    const showList = (goodTables.length >= 2 ? goodTables : ranked).slice(0, 8);
+
+    if (!selectedTable) {
+      tgActiveGameWatch.delete(String(chatId));
+      const lines = [
+        '🃏 <b>BACCARAT LIVE · CHỌN BÀN ĐẸP</b>',
+        '🌟 Bàn cầu đẹp: <b>' + goodTables.length + '</b> · Đang mở: <b>' + activeTables.length + '/' + allTables.length + ' bàn</b>',
+        '━━━━━━━━━━━━━━━━━━━━━━'
+      ];
+      const kbBcr = [];
+      if (!showList.length) {
+        lines.push('<blockquote>⏳ Hiện chưa có bàn Baccarat nào mở cược hoặc đang bảo trì. Bấm <b>Quét lại</b> sau vài giây!</blockquote>');
+      } else {
+        lines.push('<blockquote>💡 Chọn một bàn bên dưới để AI chốt cửa &amp; theo dõi trực tiếp. Dữ liệu chạy ngầm 24/7!</blockquote>');
+        showList.forEach((t) => {
+          const tName = String(t.table || 'Bàn Live');
+          const pctVal = Number(t.pct || 62);
+          const beads = String(t.recent || '').slice(-6).split('').map((c) => c === 'B' ? '🔴' : (c === 'P' ? '🔵' : '🟢')).join('');
+          lines.push('🟢 <b>' + escHtmlTg(tName) + '</b> · <b>' + pctVal + '%</b> · <i>' + escHtmlTg(t.cau || 'Đẹp') + '</i>' + (beads ? (' ' + beads) : ''));
+          kbBcr.push([tgBtn('🃏 ' + tName + ' (' + pctVal + '%)', 'tg:bcr:table:' + tName.slice(0, 44), pctVal >= 70 ? 'success' : 'primary')]);
+        });
+      }
+      kbBcr.push([tgBtn('🔄 Quét lại bàn đẹp', 'tg:game:baccarat', 'success'), tgBtn('⬅️ Quay lại', 'tg:cats', 'danger')]);
+      kbBcr.push([tgBtn('🏠 Menu chính', 'tg:home', 'primary')]);
+      await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: lines.join('\n'), reply_markup: { inline_keyboard: kbBcr } }, editMsgId);
+      return;
+    }
+
+    const chosen = activeTables.find((t) => String(t.table || '') === String(selectedTable)) || ranked[0];
+    if (!chosen) {
+      await sendTgPrediction(cfg, chatId, 'baccarat', editMsgId, isDemo, null);
+      return;
+    }
+    const chosenName = String(chosen.table || 'Bàn Live');
+    if (!isDemo) tgActiveGameWatch.set(String(chatId), { gameId: 'baccarat', table: chosenName, msgId: editMsgId || null, at: Date.now() });
+    const beads = String(chosen.recent || '').slice(-12).split('').map((c) => c === 'B' ? '🔴' : (c === 'P' ? '🔵' : '🟢')).join('');
+    const badge = chosen.pick === 'B' ? '🔴 BANKER (CÁI)' : '🔵 PLAYER (CON)';
+    const pctVal = Number(chosen.pct || 64);
     const lines = [
       '🃏 <b>CARD DỰ ĐOÁN · BACCARAT LIVE</b>',
-      '🟢 Đang hoạt động: <b>' + activeTables.length + '/' + allTables.length + ' bàn</b>',
-      '━━━━━━━━━━━━━━━━━━━━━━'
-    ];
-    if (!activeTables.length) {
-      lines.push('<blockquote>⏳ Hiện chưa có bàn Baccarat nào đang mở cược hoặc đang bảo trì. Bấm <b>Cập Nhật</b> sau vài giây!</blockquote>');
-    }
-    activeTables.slice(0, 6).forEach((t) => {
-      const beads = String(t.recent || '').slice(-10).split('').map((c) => c === 'B' ? '🔴' : (c === 'P' ? '🔵' : '🟢')).join('');
-      const badge = t.pick === 'B' ? '🔴 BANKER (CÁI)' : '🔵 PLAYER (CON)';
-      const pctVal = Number(t.pct || 64);
-      const bq = [
+      '🟢 Bàn đang chọn: <b>' + escHtmlTg(chosenName) + '</b> (<code>' + chosen.total + ' ván</code>)',
+      '━━━━━━━━━━━━━━━━━━━━━━',
+      (beads ? ('📜 12 ván gần: ' + beads) : ''),
+      '<blockquote>' + [
         '🎯 Chốt cửa: <b>' + badge + '</b>',
         '📊 Tin cậy: <code>' + buildTgConfBar(pctVal) + '</code> <b>' + pctVal + '%</b>',
-        '🧠 Nhịp cầu: <i>' + escHtmlTg(t.cau || 'ĐANG PHÂN TÍCH') + '</i>',
-        (t.predStats && t.predStats.total >= 3) ? ('📈 Chuẩn bàn: <b>' + t.predStats.rate + '%</b> (<code>' + t.predStats.win + '/' + t.predStats.total + '</code>)') : ''
-      ].filter(Boolean).join('\n');
-      lines.push('🟢 <b>' + escHtmlTg(t.table || 'Bàn Live') + '</b> · <code>' + t.total + ' ván</code>' + (beads ? ('\n📜 10 ván gần: ' + beads) : ''));
-      lines.push('<blockquote>' + bq + '</blockquote>');
-    });
-    lines.push('<blockquote>💡 <b>Ghi chú:</b> Chỉ hiển thị các bàn đang hoạt động LIVE. Ưu tiên bàn có độ tin cậy ≥ 70% và giữ đều tay cược.</blockquote>');
-    lines.push('🕒 Cập nhật: <code>' + new Date().toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) + '</code> (GMT+7)');
-    out = lines.join('\n');
+        '🧠 Nhịp cầu: <i>' + escHtmlTg(chosen.cau || 'ĐANG PHÂN TÍCH') + '</i>',
+        (chosen.predStats && chosen.predStats.total >= 3) ? ('📈 Chuẩn bàn: <b>' + chosen.predStats.rate + '%</b> (<code>' + chosen.predStats.win + '/' + chosen.predStats.total + '</code>)') : ''
+      ].filter(Boolean).join('\n') + '</blockquote>',
+      '<blockquote>💡 <b>Ghi chú:</b> Khi bàn ra ván mới, Bot tự động cập nhật trực tiếp tại card này. Dữ liệu chạy ngầm 24/7!</blockquote>',
+      '🕒 Cập nhật: <code>' + new Date().toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) + '</code> (GMT+7)'
+    ].filter(Boolean);
+    const kbBcrCard = [
+      [tgBtn('🔄 Làm mới', 'tg:bcr:table:' + chosenName.slice(0, 44), 'success'), tgBtn('📋 Chọn bàn khác', 'tg:game:baccarat', 'primary')],
+      [tgBtn('⬅️ Quay lại', 'tg:cats', 'danger'), tgBtn('🏠 Menu chính', 'tg:home', 'primary')]
+    ];
+    const sentBcr = await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: lines.join('\n'), reply_markup: { inline_keyboard: kbBcrCard } }, editMsgId);
+    if (!isDemo && sentBcr && sentBcr.result && sentBcr.result.message_id) {
+      tgActiveGameWatch.set(String(chatId), { gameId: 'baccarat', table: chosenName, msgId: sentBcr.result.message_id, at: Date.now() });
+    }
+    return;
   } else if (gameId === 'xoso') {
     await refreshXoSo(false);
     const xs = (xosoCache && xosoCache.data) || {};
@@ -1712,12 +1785,12 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo) {
   } else {
     const g = GAMES[gameId];
     if (!g) { await sendTgCategoryMenu(cfg, chatId, editMsgId); return; }
-    if (!isDemo) tgActiveGameWatch.set(String(chatId), { gameId, at: Date.now() });
+    if (!isDemo) tgActiveGameWatch.set(String(chatId), { gameId, msgId: editMsgId || null, at: Date.now() });
     const isSicbo = (g.category || '') === 'sicbo';
     const catBadge = isSicbo ? '🏺 SICBO' : '🎲 TÀI XỈU';
     const modes = Object.keys(g.feeds || {});
     const lines = [
-      (isDemo ? '🔔 <b>DEMO · BOT SPIDERMAN · ' : '🤖 <b>BOT SPIDERMAN · ') + catBadge + ' ' + escHtmlTg(g.name) + '</b>',
+      (isDemo ? '🔔 <b>DEMO · SPIDERMAN AI · ' : '🤖 <b>SPIDERMAN AI · ') + catBadge + ' ' + escHtmlTg(g.name) + '</b>',
       '━━━━━━━━━━━━━━━━━━━━━━'
     ];
     for (const m of modes) {
@@ -1767,7 +1840,7 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo) {
       }
       lines.push('');
     }
-    lines.push('<blockquote>💡 <b>Ghi chú:</b> Khi ra phiên mới, Bot tự động xóa card cũ &amp; gửi card mới. Dữ liệu chạy ngầm 24/7!</blockquote>');
+    lines.push('<blockquote>💡 <b>Ghi chú:</b> Khi ra phiên mới, hệ thống tự cập nhật trực tiếp tại card này. Auto chạy ngầm 24/7!</blockquote>');
     lines.push('🕒 Cập nhật: <code>' + new Date().toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) + '</code> (GMT+7)');
     out = lines.join('\n');
   }
@@ -1779,7 +1852,12 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo) {
         ...(gameId === 'lc79' ? [[tgBtn('🔥 Auto Cược LC79', 'tg:autobet', 'success')]] : []),
         [tgBtn('🏠 Menu chính', 'tg:home', 'primary')]
       ];
-  await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: out, reply_markup: { inline_keyboard: kb } }, editMsgId);
+  const sentRes = await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: out, reply_markup: { inline_keyboard: kb } }, editMsgId);
+  if (!isDemo && sentRes && sentRes.result && sentRes.result.message_id) {
+    const prevW = tgActiveGameWatch.get(String(chatId)) || { gameId };
+    prevW.msgId = sentRes.result.message_id;
+    tgActiveGameWatch.set(String(chatId), prevW);
+  }
 }
 function formatTableModeLabel(tm) {
   if (tm === 'both') return '⚡ Cả 2 bàn (MD5 + Hũ)';
@@ -1805,7 +1883,7 @@ async function sendTgAutoBetMenu(cfg, chatId, editMsgId) {
   const profNet = Number(s.profit || 0);
   const profStr = (profNet >= 0 ? '+' : '') + profNet.toLocaleString('vi-VN') + ' Win';
   const text = [
-    '🤖 <b>AUTO CƯỢC LC79 (v18.0)</b>',
+    '🤖 <b>AUTO CƯỢC LC79</b>',
     '━━━━━━━━━━━━━━━━━━━━━━',
     statusTxt,
     '🎯 Bàn cược: <b>' + formatTableModeLabel(tm) + '</b>',
@@ -1816,7 +1894,7 @@ async function sendTgAutoBetMenu(cfg, chatId, editMsgId) {
     '📈 Dừng khi số dư lên tới: <b>' + stopHiTxt + '</b> · Còn: <b>' + stopLoTxt + '</b>',
     '💰 Lãi/Lỗ phiên: <b>' + profStr + '</b> (Thắng <b>' + (s.winBets || 0) + '</b> / Thua <b>' + (s.loseBets || 0) + '</b>)',
     '⚡ Trạng thái Auto: <b>' + (isRunning ? '🟢 ĐANG CHẠY' : '🔴 ĐANG TẮT') + '</b>',
-    '<blockquote>💡 <b>Ghi chú:</b> Chọn bàn <b>MD5 / Hũ</b> hoặc <b>Cả 2</b> rồi bấm <b>▶️ Bật Auto</b>. Khuyên dùng <b>🧠 Mode AI</b> để tự điều chỉnh vốn tối ưu!</blockquote>'
+    '<blockquote>💡 <b>Ghi chú:</b> Hệ thống <b>Auto chạy ngầm 24/7</b> trên máy chủ (tắt Telegram hay trình duyệt vẫn tự đánh liên tục). Khuyên dùng <b>🧠 Mode AI</b> để tự điều chỉnh vốn tối ưu!</blockquote>'
   ].join('\n');
   const kb = s.loggedIn
     ? [
@@ -1833,7 +1911,7 @@ async function sendTgAutoBetMenu(cfg, chatId, editMsgId) {
       ];
   await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text, reply_markup: { inline_keyboard: kb } }, editMsgId);
 }
-async function sendTgSupportMenu(cfg, chatId) {
+async function sendTgSupportMenu(cfg, chatId, editMsgId) {
   const sc = readSiteConfig();
   const supUser = String(sc.support || '@saiginh200').replace(/^@/, '');
   const kb = [
@@ -1963,8 +2041,9 @@ async function handleTgUpdate(upd, cfg) {
     if (data === 'tg:profile') { await sendTgMainCard(cfg, chatId, msgId); return; }
     if (data === 'tg:cats') { tgActiveGameWatch.delete(chatId); await sendTgCategoryMenu(cfg, chatId, msgId); return; }
 
-    if (data.startsWith('tg:cat:')) { tgActiveGameWatch.delete(chatId); await sendTgGameList(cfg, chatId, data.slice(7), msgId); return; }
-    if (data.startsWith('tg:game:')) { await sendTgPrediction(cfg, chatId, data.slice(8), msgId, false); return; }
+    if (data.startsWith('tg:cat:')) { const vip = getTgVipInfo(chatId); if (!vip.ok) { await sendTgNoVip(cfg, chatId, msgId); return; } tgActiveGameWatch.delete(chatId); await sendTgGameList(cfg, chatId, data.slice(7), msgId); return; }
+    if (data.startsWith('tg:game:')) { await sendTgPrediction(cfg, chatId, data.slice(8), msgId, false, null); return; }
+    if (data.startsWith('tg:bcr:table:')) { await sendTgPrediction(cfg, chatId, 'baccarat', msgId, false, data.slice(13)); return; }
     if (data === 'tg:shop') { tgActiveGameWatch.delete(chatId); await sendTgShopMenu(cfg, chatId, msgId); return; }
     if (data === 'tg:pkg_history') { tgActiveGameWatch.delete(chatId); await sendTgPackageHistory(cfg, chatId, msgId); return; }
     if (data.startsWith('tg:buy:')) {
@@ -2000,7 +2079,7 @@ async function handleTgUpdate(upd, cfg) {
       });
       return;
     }
-    if (data === 'tg:support') { tgActiveGameWatch.delete(String(chatId)); await sendTgSupportMenu(cfg, chatId); return; }
+    if (data === 'tg:support') { tgActiveGameWatch.delete(String(chatId)); await sendTgSupportMenu(cfg, chatId, msgId); return; }
     if (data === 'tg:ask:gift') {
       tgInputState.set(chatId, { mode: 'gift', expires: Date.now() + 5 * 60 * 1000 });
       await tgApi(cfg.token, 'sendMessage', { chat_id: chatId, text: '🎁 Hãy gửi mã Giftcode của bạn vào đây (VD: TMGIFT-XXXXXX):' });
@@ -2012,6 +2091,8 @@ async function handleTgUpdate(upd, cfg) {
       return;
     }
     if (data === 'tg:ask:hash') {
+      const vip = getTgVipInfo(chatId);
+      if (!vip.ok) { await sendTgNoVip(cfg, chatId, msgId); return; }
       tgInputState.set(chatId, { mode: 'hash', expires: Date.now() + 30 * 60 * 1000 });
       await sendFreshTgMessage(cfg, chatId, {
         parse_mode: 'HTML',
@@ -2024,7 +2105,7 @@ async function handleTgUpdate(upd, cfg) {
       tgInputState.set(chatId, { mode: 'feedback', expires: Date.now() + 10 * 60 * 1000 });
       await tgApi(cfg.token, 'sendMessage', {
         chat_id: chatId, parse_mode: 'HTML',
-        text: '📝 <b>FEEDBACK TOOL SPIDERMAN</b>\nHãy gửi góp ý hoặc ảnh lỗi cho Admin. Gửi <code>/cancel</code> để hủy.',
+        text: '📝 <b>FEEDBACK · SPIDERMAN AI</b>\nHãy gửi góp ý hoặc ảnh lỗi cho Admin. Gửi <code>/cancel</code> để hủy.',
         reply_markup: { inline_keyboard: [[tgBtn('🏠 Quay lại', 'tg:home', 'danger')]] }
       });
       return;
@@ -2032,22 +2113,23 @@ async function handleTgUpdate(upd, cfg) {
     if (data === 'tg:autobet' || data.startsWith('tg:ab:')) {
       const vip = getTgVipInfo(chatId);
       if (!vip.ok || !vip.allowAutoBet) {
-        await tgApi(cfg.token, 'sendMessage', {
-          chat_id: chatId, parse_mode: 'HTML',
-          text: '🔒 Tính năng <b>Auto Cược LC79</b> yêu cầu gói <b>PRO / PRO MAX / VĨNH VIỄN</b>.',
-          reply_markup: { inline_keyboard: [[tgBtn('💎 Mua Gói VIP', 'tg:shop', 'success'), tgBtn('🏠 Menu chính', 'tg:home', 'danger')]] }
-        });
+        await sendFreshTgMessage(cfg, chatId, {
+          parse_mode: 'HTML',
+          text: '🔒 Tính năng <b>Auto Cược LC79</b> yêu cầu gói <b>VIP</b>.\n<blockquote>💡 Vui lòng mua gói hoặc nhập Giftcode để mở khóa!</blockquote>',
+          reply_markup: { inline_keyboard: [[tgBtn('💎 Mua Gói VIP', 'tg:shop', 'success'), tgBtn('🎁 Nhập Giftcode', 'tg:ask:gift', 'primary')], [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]] }
+        }, msgId);
         return;
       }
-      const s = getAutoBetSession('tg_' + chatId);
-      if (data === 'tg:autobet') { tgActiveGameWatch.delete(chatId);
-        if (!s.loggedIn) {
+      const s = getAutoBetSession('tg_' + chatId, true);
+      if (data === 'tg:autobet') {
+        tgActiveGameWatch.delete(chatId);
+        if (!s || !s.loggedIn) {
           tgInputState.set(chatId, { mode: 'ab_login', expires: Date.now() + 5 * 60 * 1000 });
-          await tgApi(cfg.token, 'sendMessage', {
-            chat_id: chatId, parse_mode: 'HTML',
+          await sendFreshTgMessage(cfg, chatId, {
+            parse_mode: 'HTML',
             text: '🔐 <b>ĐĂNG NHẬP LC79 ĐỂ TIẾP TỤC</b>\nVui lòng gửi tài khoản &amp; mật khẩu LC79 theo cú pháp:\n<code>taikhoan matkhau</code>\n\n<i>(Ví dụ: nguyenvana 123456 · Gửi /cancel để hủy)</i>',
             reply_markup: { inline_keyboard: [[tgBtn('🏠 Menu chính', 'tg:home', 'danger')]] }
-          });
+          }, msgId);
           return;
         }
         await sendTgAutoBetMenu(cfg, chatId, msgId);
@@ -2382,7 +2464,7 @@ async function handleTgUpdate(upd, cfg) {
         const me = await getTgBotMe(cfg.token);
         const botAt = me && me.username ? '@' + me.username : '@SpidermanBot';
         const cap = [
-          '🔥 <b>FEEDBACK TOOL SPIDERMAN</b>',
+          '🔥 <b>FEEDBACK · SPIDERMAN AI</b>',
           '━━━━━━━━━━━━━━━━━━━━━━',
           (fb.text ? ('<blockquote>' + escHtmlTg(fb.text) + '</blockquote>') : ''),
           '🤖 <b>BOT:</b> ' + escHtmlTg(botAt),
@@ -2466,8 +2548,8 @@ async function handleTgUpdate(upd, cfg) {
     await tgApi(cfg.token, 'sendMessage', {
       chat_id: chatId,
       text: bonus.granted
-        ? '🤖 Chào mừng đến với <b>BOT SPIDERMAN TOOL</b>!\n🎁 <b>Bạn được tặng +30 phút dùng Tool VIP tân thủ!</b>'
-        : '🤖 Chào mừng đến với <b>BOT SPIDERMAN TOOL</b>!',
+        ? '🤖 Chào mừng đến với <b>SPIDERMAN AI</b>!\n🎁 <b>Bạn được tặng +30 phút dùng Tool VIP tân thủ!</b>'
+        : '🤖 Chào mừng đến với <b>SPIDERMAN AI</b>!',
       parse_mode: 'HTML',
       reply_markup: buildTgMenuMarkup(chatId, cfg)
     });
@@ -2490,6 +2572,8 @@ async function handleTgUpdate(upd, cfg) {
     return;
   }
   if (/^(🔍 Phân Tích Hash|\/hash)$/i.test(text)) {
+    const vipH = getTgVipInfo(chatId);
+    if (!vipH.ok) { await sendTgNoVip(cfg, chatId, null); return; }
     tgInputState.set(chatId, { mode: 'hash', expires: Date.now() + 30 * 60 * 1000 });
     await sendFreshTgMessage(cfg, chatId, {
       parse_mode: 'HTML',
@@ -2501,7 +2585,7 @@ async function handleTgUpdate(upd, cfg) {
   if (/^(🔥 Auto Cược LC79|\/autobet)$/i.test(text)) {
     const vip = getTgVipInfo(chatId);
     if (!vip.ok || !vip.allowAutoBet) { await sendTgNoVip(cfg, chatId); return; }
-    const s = getAutoBetSession('tg_' + chatId);
+    const s = getAutoBetSession('tg_' + chatId, true);
     if (!s.loggedIn) {
       tgInputState.set(chatId, { mode: 'ab_login', expires: Date.now() + 5 * 60 * 1000 });
       await tgApi(cfg.token, 'sendMessage', {
@@ -2715,6 +2799,8 @@ async function handleTgUpdate(upd, cfg) {
       return;
     }
     if (pendInput.mode === 'hash') {
+      const vipH2 = getTgVipInfo(chatId);
+      if (!vipH2.ok) { tgInputState.delete(chatId); await sendTgNoVip(cfg, chatId, null); return; }
       tgInputState.set(chatId, { mode: 'hash', expires: Date.now() + 30 * 60 * 1000 });
       await tgApi(cfg.token, 'sendMessage', {
         chat_id: chatId, parse_mode: 'HTML',
@@ -2751,7 +2837,7 @@ async function handleTgUpdate(upd, cfg) {
     }
     if (pendInput.mode === 'ab_bet') {
       const amt = Math.max(1000, Math.round(Number(text.replace(/[^0-9]/g, '') || 1000)));
-      const s = getAutoBetSession('tg_' + chatId);
+      const s = getAutoBetSession('tg_' + chatId, true);
       s.baseAmount = amt;
       if (!s.settings) s.settings = Object.assign({}, AUTO_BET_DEFAULTS);
       s.settings.stake = amt;
@@ -2760,7 +2846,7 @@ async function handleTgUpdate(upd, cfg) {
     }
     if (pendInput.mode === 'ab_profit') {
       const amt = Math.max(0, Math.round(Number(text.replace(/[^0-9]/g, '') || 0)));
-      const s = getAutoBetSession('tg_' + chatId);
+      const s = getAutoBetSession('tg_' + chatId, true);
       s.profitTarget = amt;
       if (!s.settings) s.settings = Object.assign({}, AUTO_BET_DEFAULTS);
       s.settings.takeProfit = amt;
@@ -2769,7 +2855,7 @@ async function handleTgUpdate(upd, cfg) {
     }
     if (pendInput.mode === 'ab_balstop') {
       const parts = text.trim().split(/\s+/);
-      const s = getAutoBetSession('tg_' + chatId);
+      const s = getAutoBetSession('tg_' + chatId, true);
       s.stopHighBalance = Math.max(0, Math.round(Number(String(parts[0] || '0').replace(/[^0-9]/g, '') || 0)));
       s.stopLowBalance = Math.max(0, Math.round(Number(String(parts[1] || '0').replace(/[^0-9]/g, '') || 0)));
       await sendTgAutoBetMenu(cfg, chatId, null);
@@ -2782,7 +2868,7 @@ async function handleTgUpdate(upd, cfg) {
         await tgApi(cfg.token, 'sendMessage', { chat_id: chatId, text: '❌ Sai cú pháp. Vui lòng nhập lại: taikhoan matkhau' });
         return;
       }
-      const s = getAutoBetSession('tg_' + chatId);
+      const s = getAutoBetSession('tg_' + chatId, true);
       const waitMsg = await tgApi(cfg.token, 'sendMessage', {
         chat_id: chatId, parse_mode: 'HTML',
         text: '⏳ <b>ĐANG KẾT NỐI MÁY CHỦ LC79…</b>\n▓▓░░░░░░░░ 20% · Vui lòng chờ 3s',
@@ -3450,7 +3536,7 @@ function notifyTgGameWatchers(game) {
   for (const [cId, w] of tgActiveGameWatch.entries()) {
     if (!w || w.gameId !== game) continue;
     if (now - w.at > 2 * 60 * 60 * 1000) { tgActiveGameWatch.delete(cId); continue; }
-    sendTgPrediction(cfg, cId, game, null, false).catch(() => {});
+    sendTgPrediction(cfg, cId, game, w.msgId || null, false, w.table || null).catch(() => {});
   }
 }
 
@@ -4719,14 +4805,14 @@ server.listen(PORT, () => {
     const now = Date.now();
     const watchers = [];
     for (const [cId, w] of tgActiveGameWatch.entries()) {
-      if (w && w.gameId === 'baccarat' && now - w.at <= 30 * 60 * 1000) watchers.push(cId);
+      if (w && w.gameId === 'baccarat' && w.table && now - w.at <= 30 * 60 * 1000) watchers.push({ cId, w });
     }
     if (!watchers.length) return;
     await refreshBaccarat(false).catch(() => null);
     const active = ((baccaratCache && baccaratCache.tables) || []).filter(isActiveBaccaratTable);
     const sig = active.map((t) => t.table + ':' + t.total).join('|');
     if (sig && lastBcrSig && sig !== lastBcrSig) {
-      for (const cId of watchers) sendTgPrediction(cfg, cId, 'baccarat', null, false).catch(() => {});
+      for (const item of watchers) sendTgPrediction(cfg, item.cId, 'baccarat', item.w.msgId || null, false, item.w.table).catch(() => {});
     }
     if (sig) lastBcrSig = sig;
   }, 1000).unref();
