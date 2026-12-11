@@ -281,7 +281,19 @@ function analyzeLobby(sessions, opts) {
   if (String(opts.game || '') === 'sunwin') {
     return analyzeSunwinAdaptive(sessions, ctx, opts, prof);
   }
-  return analyzeLobbyCore(sessions, ctx, opts, prof);
+  var baseRes = analyzeLobbyCore(sessions, ctx, opts, prof);
+  if (baseRes && baseRes.pick && (opts.invert || missStreak >= 3) && baseRes.pct < 67.5) {
+    var invPick = U.opp(baseRes.pick);
+    return Object.assign({}, baseRes, {
+      pick: invPick,
+      side: invPick === 'T' ? 'TÀI' : 'XỈU',
+      inverted: true,
+      guard: 'WATCH',
+      cau: '🔄 TỰ CHỈNH ĐẢO NHỊP · ' + baseRes.cau,
+      why: (baseRes.why || 'core') + '-autoinv'
+    });
+  }
+  return baseRes;
 }
 
 function analyzeLobbyCore(sessions, ctx, opts, prof) {
@@ -324,6 +336,18 @@ function analyzeLobbyCore(sessions, ctx, opts, prof) {
         inverted: false, prob: 0.71, conf: 42, pct: 71.0, level: 'STRONG', skip: false,
         guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
         cau: 'CẦU 2-2 (' + tail4s + ')', agree: 75, n: n, why: 'pattern-22'
+      };
+    }
+  }
+  if (n >= 8) {
+    var tail5s = S.slice(n - 5).join('');
+    if (tail5s === 'TXTTX' || tail5s === 'XTXXT') {
+      var p12s = tail5s === 'TXTTX' ? 'T' : 'X';
+      return {
+        version: VERSION, pick: p12s, side: p12s === 'T' ? 'TÀI' : 'XỈU',
+        inverted: false, prob: 0.695, conf: 39, pct: 69.5, level: 'STRONG', skip: false,
+        guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
+        cau: 'CẦU 1-2 (' + tail5s + ')', agree: 72, n: n, why: 'pattern-12'
       };
     }
   }
