@@ -307,12 +307,25 @@ function analyzeLobbyCore(sessions, ctx, opts, prof) {
     var chopBonus = mw.flips20 >= 11 ? 2.0 : 0;
     var chopPct = U.clamp(64.5 + (flips10 - prof.chopThresh) * 3.4 + chopBonus, 64.5, 80);
     return {
-      version: VERSION, pick: curRes, side: curRes === 'T' ? 'TÀI' : 'XỈU',
+      version: VERSION, pick: oppRes, side: oppRes === 'T' ? 'TÀI' : 'XỈU',
       inverted: false, prob: Math.round(chopPct * 10) / 1000, conf: Math.round((chopPct - 50) * 2),
       pct: Math.round(chopPct * 10) / 10, level: 'STRONG', skip: false,
       guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
-      cau: 'CẦU BĂM ' + flips10 + '/10 -> THEO', agree: mw.flips20 >= 11 ? 82 : 76, n: n, why: 'chop-follow'
+      cau: 'CẦU BĂM 1-1 (' + flips10 + '/10) -> ĐẢO', agree: mw.flips20 >= 11 ? 82 : 76, n: n, why: 'chop-11'
     };
+  }
+
+  if (n >= 6) {
+    var tail4s = S.slice(n - 4).join('');
+    if (tail4s === 'TTXX' || tail4s === 'XXTT') {
+      var p22s = tail4s === 'TTXX' ? 'T' : 'X';
+      return {
+        version: VERSION, pick: p22s, side: p22s === 'T' ? 'TÀI' : 'XỈU',
+        inverted: false, prob: 0.71, conf: 42, pct: 71.0, level: 'STRONG', skip: false,
+        guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
+        cau: 'CẦU 2-2 (' + tail4s + ')', agree: 75, n: n, why: 'pattern-22'
+      };
+    }
   }
 
   var learned = U.learnContinuous(S, prof.recencyDecay);
