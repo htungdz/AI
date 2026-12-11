@@ -62,12 +62,25 @@ function analyzeAutoBet(sessions, opts) {
     var chopBonus = mw.flips20 >= 11 ? 2.2 : 0;
     var chopPct = U.clamp(65.5 + (flips10 - 6) * 3.6 + chopBonus, 65.5, 82);
     return {
-      version: VERSION, pick: curRes, side: curRes === 'T' ? 'TÀI' : 'XỈU',
+      version: VERSION, pick: oppRes, side: oppRes === 'T' ? 'TÀI' : 'XỈU',
       inverted: false, prob: Math.round(chopPct * 10) / 1000, conf: Math.round((chopPct - 50) * 2),
       pct: Math.round(chopPct * 10) / 10, level: 'STRONG', skip: false,
       guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
-      cau: 'AUTO BĂM ' + flips10 + '/10 -> THEO', agree: mw.flips20 >= 11 ? 84 : 78, n: n, why: 'autobet-v14-chop'
+      cau: 'AUTO CẦU BĂM 1-1 (' + flips10 + '/10) -> ĐẢO', agree: mw.flips20 >= 11 ? 84 : 78, n: n, why: 'autobet-v14-chop'
     };
+  }
+
+  if (n >= 6) {
+    var tail4 = S.slice(n - 4).join('');
+    if (tail4 === 'TTXX' || tail4 === 'XXTT') {
+      var p22 = tail4 === 'TTXX' ? 'T' : 'X';
+      return {
+        version: VERSION, pick: p22, side: p22 === 'T' ? 'TÀI' : 'XỈU',
+        inverted: false, prob: 0.715, conf: 43, pct: 71.5, level: 'STRONG', skip: false,
+        guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
+        cau: 'AUTO CẦU 2-2 (' + tail4 + ')', agree: 76, n: n, why: 'autobet-v14-22'
+      };
+    }
   }
 
   var sigS = learned.sigStats;
