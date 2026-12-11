@@ -963,6 +963,76 @@ async function processBdsdText(rawText, meta) {
   return { ok: true, credited: true, username: (u ? u.username : ord.username), code: ord.code, amount: credit };
 }
 
+async function startBdsdUserbot() {
+  const apiId = Number(String(process.env.TG_API_ID || '').trim());
+  const apiHash = String(process.env.TG_API_HASH || '').trim();
+  const sessionStr = String(process.env.TG_USER_SESSION || '').trim();
+  if (!Number.isFinite(apiId) || apiId <= 0 || !apiHash || !sessionStr) {
+    bdsdStatus.configured = false;
+    bdsdStatus.connected = false;
+    return;
+  }
+  bdsdStatus.configured = true;
+
+  let TelegramClient, StringSession, NewMessage;
+  try {
+    ({ TelegramClient } = require('telegram'));
+    ({ StringSession } = require('telegram/sessions'));
+    ({ NewMessage } = require('telegram/events'));
+  } catch (e) {
+    bdsdStatus.lastError = 'missing-telegram-pkg: ' + (e && e.message ? e.message : String(e));
+    return;
+  }
+
+  try {
+    const client = new TelegramClient(new StringSession(sessionStr), apiId, apiHash, { connectionRetries: 5 });
+    try { if (typeof client.setLogLevel === 'function') client.setLogLevel('none'); } catch (e) {}
+    await client.connect();
+    const okAuth = await client.checkAuthorization();
+    if (!okAuth) {
+      bdsdStatus.connected = false;
+      bdsdStatus.lastError = 'TG_USER_SESSION không hợp lệ hoặc đã hết hạn';
+      try { await client.disconnect(); } catch (e) {}
+      return;
+    }
+
+    const me = await client.getMe().catch(() => null);
+    bdsdStatus.connected = true;
+    bdsdStatus.username = (me && me.username) ? String(me.username) : String((me && me.id) || 'userbot');
+    bdsdStatus.lastError = null;
+
+    const targetClean = TG_BDSD_CHAT_ID.replace(/^-100/, '').replace(/^-/, '');
+    client.addEventHandler(async (event) => {
+      try {
+        const msg = event && event.message;
+        if (!msg) return;
+        const text = String(msg.message || msg.text || '').trim();
+        if (!text) return;
+
+        const peer = msg.peerId || {};
+        const rawChat = (event.chatId != null ? String(event.chatId) : '')
+          || (peer.channelId != null ? String(peer.channelId) : '')
+          || (peer.chatId != null ? String(peer.chatId) : '')
+          || (peer.userId != null ? String(peer.userId) : '');
+        const cleanChat = rawChat.replace(/^-100/, '').replace(/^-/, '');
+        if (targetClean && cleanChat && cleanChat !== targetClean) return;
+
+        bdsdStatus.lastMsgAt = Date.now();
+        bdsdStatus.lastMsgPreview = text.slice(0, 80);
+        await processBdsdText(text, {
+          chatId: TG_BDSD_CHAT_ID || rawChat,
+          messageId: String(msg.id || '')
+        });
+      } catch (e) {
+        bdsdStatus.lastError = e && e.message ? e.message : String(e);
+      }
+    }, new NewMessage({}));
+  } catch (e) {
+    bdsdStatus.connected = false;
+    bdsdStatus.lastError = e && e.message ? e.message : String(e);
+  }
+}
+
 const tgInputState = new Map();
 const tgPendingFeedbacks = new Map();
 function tgBotUsersFile() { return path.join(DATA, 'tg-bot-users.json'); }
