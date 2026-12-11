@@ -3972,10 +3972,12 @@ function tick() {
 const autoBetSessions = new Map();
 const AUTO_BET_DEFAULTS = Object.freeze({ stake: 10000, takeProfit: 100000, stopLoss: 100000, maxStake: 5000000, minConfidence: 55, minAgreement: 50, strategy: 'flat', betDirection: 'ai', maxLossStreak: 0, warmupRequired: 0, tableMode: 'md5', turboMode: false });
 function autoBetId(req) {
+  if (typeof req === 'string') return sha256('id:' + req).slice(0, 48);
   const us = getUserSession(req);
   if (us) return sha256('user:' + us.user.username).slice(0, 48);
-  const key = String(req.headers['x-tt-key'] || '').trim().toUpperCase();
-  const device = String(req.headers['x-tt-device'] || '').trim().toUpperCase();
+  const hdrs = (req && req.headers) || {};
+  const key = String(hdrs['x-tt-key'] || '').trim().toUpperCase();
+  const device = String(hdrs['x-tt-device'] || '').trim().toUpperCase();
   return sha256(key + ':' + device).slice(0, 48);
 }
 
