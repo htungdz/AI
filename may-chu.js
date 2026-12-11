@@ -66,97 +66,12 @@ const GAMES = {
       tx: { url: 'https://wtx.macminim6.online/v1/tx/sessions', kind: 'lite' }
     }
   },
-  b52: {
-    name: 'B52', category: 'taixiu', play: 'https://play.b52.bid/',
-    feeds: {
-      md5: { url: 'https://processed-thompson-webpage-michigan.trycloudflare.com/api/txmd5', kind: 'auto', fetchGap: 3000, timeout: 22000 },
-      tx: { url: 'https://b52-qiw2.onrender.com/api/history', kind: 'auto', fetchGap: 3500, timeout: 22000 }
-    }
-  },
-  sunhot: {
-    name: 'SUNHOT', category: 'taixiu', play: 'https://web.sunhot1.win/',
-    feeds: {
-      tx: { url: 'https://drinks-architect-alert-cave.trycloudflare.com/tx', kind: 'auto', fetchGap: 3000, timeout: 22000 }
-    }
-  },
   hitclub: {
     name: 'HITCLUB', category: 'taixiu', play: 'https://web.hitclub.win/',
     feeds: {
       md5: { url: 'https://hitclub-predict.onrender.com/api/taixiumd5', kind: 'auto', fetchGap: 3000, timeout: 22000 },
       tx: { url: 'https://hitclub-predict.onrender.com/api/taixiu', kind: 'auto', fetchGap: 3000, timeout: 22000 }
     }
-  },
-  '68gb': {
-    name: '68GB', category: 'taixiu', play: 'https://web.68gb.win/',
-    feeds: {
-      tx: {
-        url: 'https://module-thehun-barry-determined.trycloudflare.com/68tx/api/tx/history',
-        fallbackUrl: 'https://module-thehun-barry-determined.trycloudflare.com/68tx/api/tx',
-        kind: 'auto', fetchGap: 3000, timeout: 22000
-      },
-      md5: {
-        url: 'https://module-thehun-barry-determined.trycloudflare.com/68md5/api/md5/history',
-        fallbackUrl: 'https://module-thehun-barry-determined.trycloudflare.com/68md5/api/md5',
-        kind: 'auto', fetchGap: 3000, timeout: 22000
-      }
-    }
-  },
-  e368: {
-    name: 'E368', category: 'taixiu', play: 'https://web.e368.win/',
-    feeds: {
-      tx: {
-        url: 'https://module-thehun-barry-determined.trycloudflare.com/e368/his/tx',
-        fallbackUrl: 'https://module-thehun-barry-determined.trycloudflare.com/e368/api/tx',
-        kind: 'auto', fetchGap: 3000, timeout: 22000
-      },
-      md5: {
-        url: 'https://module-thehun-barry-determined.trycloudflare.com/e368/his/md5',
-        fallbackUrl: 'https://module-thehun-barry-determined.trycloudflare.com/e368/api/md5',
-        kind: 'auto', fetchGap: 3000, timeout: 22000
-      }
-    }
-  },
-  '789club': {
-    name: '789CLUB', category: 'taixiu', play: 'https://web.789club.sx/',
-    feeds: {
-      tx: {
-        url: 'https://module-thehun-barry-determined.trycloudflare.com/789club/api/789/history',
-        fallbackUrl: 'https://module-thehun-barry-determined.trycloudflare.com/789club/api/789',
-        kind: 'auto', fetchGap: 3000, timeout: 22000
-      }
-    }
-  },
-  sicbo_789club: {
-    name: 'SICBO 789CLUB', category: 'sicbo', play: 'https://web.789club.sx/',
-    feeds: {
-      tx: { url: 'https://api.xeuigogo.info/v2/history/getLastResult?gameId=ktrng_3986&size=100&tableId=39861215743193&curPage=1', kind: 'sicbo', fetchGap: 3500, timeout: 6000 }
-    }
-  },
-  sicbo_hitclub: {
-    name: 'SICBO HITCLUB', category: 'sicbo', play: 'https://web.hitclub.win/',
-    feeds: {
-      tx: { url: 'https://api.wsmt8g.cc/v2/history/getLastResult?gameId=ktrng_3932&size=120&tableId=39321215743193&curPage=1', kind: 'sicbo', fetchGap: 3500, timeout: 6000 }
-    }
-  },
-  sicbo_sunwin: {
-    name: 'SICBO SUNWIN', category: 'sicbo', play: 'https://web.sunwin.moscow/',
-    feeds: {
-      tx: { url: 'https://api.wsktnus8.net/v2/history/getLastResult?gameId=ktrng_3979&size=100&tableId=39791215743193&curPage=1', kind: 'sicbo', fetchGap: 3500, timeout: 6000 }
-    }
-  },
-  sicbo_b52: {
-    name: 'SICBO B52', category: 'sicbo', play: 'https://play.b52.bid/',
-    feeds: {
-      tx: { url: 'https://api.wsmt8g.cc/v2/history/getLastResult?gameId=ktrng_3996&size=100&tableId=39961215743193&curPage=1', kind: 'sicbo', fetchGap: 3500, timeout: 6000 }
-    }
-  },
-  baccarat: {
-    name: 'BACCARAT LIVE', category: 'khac', play: 'https://bcrsexy.onrender.com/',
-    feeds: {}
-  },
-  xoso: {
-    name: 'XỔ SỐ 3 MIỀN', category: 'khac', play: 'https://xosodaiphat.com/',
-    feeds: {}
   }
 };
 const BACCARAT_API_URL = process.env.BACCARAT_API_URL || 'https://matched-jewel-challenge-perfume.trycloudflare.com/api/bcr';
@@ -1361,7 +1276,7 @@ async function sendTgNoVip(cfg, chatId, editMsgId) {
   ];
   await sendFreshTgMessage(cfg, chatId, {
     parse_mode: 'HTML',
-    text: '🔒 <b>TÀI KHOẢN CHƯA CÓ GÓI VIP</b>\n\n<blockquote>💡 Vui lòng <b>Mua Gói VIP</b> bằng số dư ví hoặc nhập <b>Giftcode</b> để mở khóa toàn bộ sảnh dự đoán AI, Baccarat Live, Xổ Số 3 Miền &amp; Auto Cược!</blockquote>',
+    text: '🔒 <b>TÀI KHOẢN CHƯA CÓ GÓI VIP</b>\n\n<blockquote>💡 Vui lòng <b>Mua Gói VIP</b> bằng số dư ví hoặc nhập <b>Giftcode</b> để mở khóa toàn bộ sảnh dự đoán AI, Phân tích Hash &amp; Auto Cược!</blockquote>',
     reply_markup: { inline_keyboard: kb }
   }, editMsgId);
 }
@@ -1635,20 +1550,22 @@ async function redeemTgGiftcode(chatId, rawInput) {
 async function sendTgCategoryMenu(cfg, chatId, editMsgId) {
   const vip = getTgVipInfo(chatId);
   if (!vip.ok) { await sendTgNoVip(cfg, chatId, editMsgId); return; }
-  const txCount = Object.keys(GAMES).filter((id) => (GAMES[id].category || 'taixiu') === 'taixiu').length;
-  const sbCount = Object.keys(GAMES).filter((id) => GAMES[id].category === 'sicbo').length;
+  const ov = readGameOverrides();
+  const list = Object.keys(GAMES).filter((id) => !(ov[id] && ov[id].hidden));
   const text = [
-    '🎮 <b>SPIDERMAN AI — CHỌN DÒNG GAME</b>',
+    '🎮 <b>SPIDERMAN AI — CHỌN SẢNH GAME</b>',
     '━━━━━━━━━━━━━━━━━━━━━━',
-    '<blockquote>💡 Chọn sảnh trò chơi bên dưới để xem tín hiệu phân tích cầu AI trực tiếp theo thời gian thực!</blockquote>'
+    '<blockquote>💡 Chọn sảnh Tài Xỉu / MD5 hoặc Phân tích Hash bên dưới để xem dự đoán AI trực tiếp!</blockquote>'
   ].join('\n');
-  const kb = [
-    [tgBtn('🎲 Tài Xỉu & MD5 (' + txCount + ' Sảnh)', 'tg:cat:taixiu', 'success')],
-    [tgBtn('🏺 Sicbo (' + sbCount + ' Sảnh)', 'tg:cat:sicbo', 'primary')],
-    [tgBtn('🃏 Baccarat Live', 'tg:game:baccarat', 'primary'), tgBtn('🎟️ Xổ Số 3 Miền', 'tg:game:xoso', 'primary')],
-    [tgBtn('🔬 Phân tích Hash', 'tg:ask:hash', 'primary')],
-    [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]
-  ];
+  const kb = [];
+  for (let i = 0; i < list.length; i += 2) {
+    const row = [];
+    for (const id of list.slice(i, i + 2)) {
+      row.push(tgBtn('🎲 ' + GAMES[id].name, 'tg:game:' + id, id === 'lc79' || id === 'sunwin' ? 'success' : 'primary'));
+    }
+    kb.push(row);
+  }
+  kb.push([tgBtn('🔬 Phân tích Hash', 'tg:ask:hash', 'primary'), tgBtn('🏠 Menu chính', 'tg:home', 'danger')]);
   await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text, reply_markup: { inline_keyboard: kb } }, editMsgId);
 }
 async function sendTgGameList(cfg, chatId, cat, editMsgId) {
@@ -1683,7 +1600,8 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
     if (!vip.ok) { await sendTgNoVip(cfg, chatId); return; }
   }
   let out = '';
-  if (gameId === 'baccarat') {
+  if (gameId === 'baccarat' || gameId === 'xoso') { await sendTgCategoryMenu(cfg, chatId, editMsgId); return; }
+  if (false) {
     await refreshBaccarat(false);
     const allTables = (baccaratCache && baccaratCache.tables) || [];
     const activeTables = allTables.filter(isActiveBaccaratTable);
@@ -1802,7 +1720,7 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
         '<blockquote>💡 Chọn bàn <b>MD5</b> hoặc <b>Tài Xỉu (TX)</b> bên dưới để xem Card Dự Đoán riêng cho từng bàn!</blockquote>'
       ];
       const kbModes = allModes.map((m) => [tgBtn(modeLabelOf(m), 'tg:gm:' + gameId + ':' + m, m === 'md5' ? 'primary' : 'success')]);
-      kbModes.push([tgBtn('⬅️ Chọn sảnh khác', 'tg:cat:' + (g.category || 'taixiu'), 'danger'), tgBtn('🏠 Menu chính', 'tg:home', 'primary')]);
+      kbModes.push([tgBtn('⬅️ Chọn sảnh khác', 'tg:cats', 'danger'), tgBtn('🏠 Menu chính', 'tg:home', 'primary')]);
       await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: modeLines.join('\n'), reply_markup: { inline_keyboard: kbModes } }, editMsgId);
       return;
     }
@@ -1868,7 +1786,7 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
   const gObj = GAMES[gameId];
   const gModes = gObj ? Object.keys(gObj.feeds || {}) : [];
   const activeMode = (selectedTable && gObj && gObj.feeds && gObj.feeds[selectedTable]) ? selectedTable : gModes[0];
-  const backCat = (gameId === 'baccarat' || gameId === 'xoso') ? 'tg:cats' : ('tg:cat:' + ((gObj && gObj.category) || 'taixiu'));
+  const backCat = 'tg:cats';
   const refreshCb = (gModes.length > 1 && activeMode) ? ('tg:gm:' + gameId + ':' + activeMode) : ('tg:game:' + gameId);
   const backTarget = (gModes.length > 1) ? ('tg:game:' + gameId) : backCat;
   const kb = isDemo
@@ -2901,9 +2819,9 @@ async function handleTgUpdate(upd, cfg) {
         reply_markup: { inline_keyboard: [[{ text: '⏳ Đang đăng nhập…', callback_data: 'tg:noop' }]] }
       }).catch(() => null);
       const waitId = waitMsg && waitMsg.result ? waitMsg.result.message_id : null;
-      const loginTask = loginAutoBet(s, parts[0], parts.slice(1).join(' '), true);
+      let progTimer = null;
       if (waitId) {
-        setTimeout(() => {
+        progTimer = setTimeout(() => {
           tgApi(cfg.token, 'editMessageText', {
             chat_id: chatId, message_id: waitId, parse_mode: 'HTML',
             text: '⏳ <b>ĐANG XÁC THỰC TÀI KHOẢN LC79…</b>\n▓▓▓▓▓▓░░░░ 60% · Vui lòng chờ 2s',
@@ -2912,7 +2830,8 @@ async function handleTgUpdate(upd, cfg) {
         }, 700);
       }
       try {
-        await loginTask;
+        await loginAutoBet(s, parts[0], parts.slice(1).join(' '), true);
+        if (progTimer) clearTimeout(progTimer);
         if (waitId) {
           await tgApi(cfg.token, 'editMessageText', {
             chat_id: chatId, message_id: waitId, parse_mode: 'HTML',
@@ -2921,6 +2840,7 @@ async function handleTgUpdate(upd, cfg) {
         }
         await sendTgAutoBetMenu(cfg, chatId, null);
       } catch (e) {
+        if (progTimer) clearTimeout(progTimer);
         const errTxt = '❌ Đăng nhập LC79 thất bại: ' + String(e && e.message || e);
         if (waitId) {
           await tgApi(cfg.token, 'editMessageText', {
@@ -4678,6 +4598,21 @@ function connectAutoBetSocket(s, token) {
   s.socket = s.tables.md5.socket;
   return s.socket;
 }
+async function loginAutoBet(s, username, password, remember) {
+  if (!s) throw new Error('session-missing');
+  const res = await lc79Login(username, password);
+  s.loggedIn = true;
+  s.username = String(username || '');
+  s.nickname = String(res.nickname || username || '');
+  s.lc79AccessToken = String(res.accessToken || '');
+  s.lc79Jwt = String(res.token || '');
+  s.balance = Number(res.balance || 0);
+  s.status = 'connected';
+  connectAutoBetSocket(s, res.token);
+  if (remember) persistAutoSession(s, res.token);
+  autoLog(s, 'Đã đăng nhập LC79 (' + s.nickname + ') · Số dư: ' + s.balance.toLocaleString('vi-VN') + ' Win.', 'success');
+  return res;
+}
 function validAutoSettings(input) {
   const x = input && typeof input === 'object' ? input : {};
   const strategies = new Set(['auto_pro', 'flat', 'martingale_1_5', 'martingale_2', 'fibonacci']);
@@ -4826,22 +4761,5 @@ server.listen(PORT, () => {
   };
   setTimeout(warm, 800);
   setInterval(tick, Math.min(POLL_MS, 5000)).unref();
-  let lastBcrSig = '';
-  setInterval(async () => {
-    const cfg = activeTgBot();
-    if (!cfg.token || !tgActiveGameWatch.size) return;
-    const now = Date.now();
-    const watchers = [];
-    for (const [cId, w] of tgActiveGameWatch.entries()) {
-      if (w && w.gameId === 'baccarat' && w.table && now - w.at <= 30 * 60 * 1000) watchers.push({ cId, w });
-    }
-    if (!watchers.length) return;
-    await refreshBaccarat(false).catch(() => null);
-    const active = ((baccaratCache && baccaratCache.tables) || []).filter(isActiveBaccaratTable);
-    const sig = active.map((t) => t.table + ':' + t.total).join('|');
-    if (sig && lastBcrSig && sig !== lastBcrSig) {
-      for (const item of watchers) sendTgPrediction(cfg, item.cId, 'baccarat', item.w.msgId || null, false, item.w.table).catch(() => {});
-    }
-    if (sig) lastBcrSig = sig;
-  }, 1000).unref();
+
 });
