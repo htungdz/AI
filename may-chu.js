@@ -1785,10 +1785,31 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
   } else {
     const g = GAMES[gameId];
     if (!g) { await sendTgCategoryMenu(cfg, chatId, editMsgId); return; }
-    if (!isDemo) tgActiveGameWatch.set(String(chatId), { gameId, msgId: editMsgId || null, at: Date.now() });
     const isSicbo = (g.category || '') === 'sicbo';
     const catBadge = isSicbo ? '🏺 SICBO' : '🎲 TÀI XỈU';
-    const modes = Object.keys(g.feeds || {});
+    const allModes = Object.keys(g.feeds || {});
+    const modeLabelOf = (m) => {
+      if (gameId === '68gb') return m === 'md5' ? '🔴 BÀN ĐỎ (MD5)' : '🟢 BÀN XANH (TX)';
+      if (gameId === 'lc79') return m === 'md5' ? '🔐 BÀN MD5' : '🎰 BÀN HŨ (TX)';
+      return m === 'md5' ? '🔐 BÀN MD5' : '🎰 BÀN THƯỜNG (TX)';
+    };
+
+    if (allModes.length > 1 && !selectedTable && !isDemo) {
+      tgActiveGameWatch.delete(String(chatId));
+      const modeLines = [
+        '🤖 <b>SPIDERMAN AI · ' + catBadge + ' ' + escHtmlTg(g.name) + '</b>',
+        '━━━━━━━━━━━━━━━━━━━━━━',
+        '<blockquote>💡 Chọn bàn <b>MD5</b> hoặc <b>Tài Xỉu (TX)</b> bên dưới để xem Card Dự Đoán riêng cho từng bàn!</blockquote>'
+      ];
+      const kbModes = allModes.map((m) => [tgBtn(modeLabelOf(m), 'tg:gm:' + gameId + ':' + m, m === 'md5' ? 'primary' : 'success')]);
+      kbModes.push([tgBtn('⬅️ Chọn sảnh khác', 'tg:cat:' + (g.category || 'taixiu'), 'danger'), tgBtn('🏠 Menu chính', 'tg:home', 'primary')]);
+      await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: modeLines.join('\n'), reply_markup: { inline_keyboard: kbModes } }, editMsgId);
+      return;
+    }
+
+    const chosenMode = (selectedTable && g.feeds && g.feeds[selectedTable]) ? selectedTable : allModes[0];
+    const modes = chosenMode ? [chosenMode] : [];
+    if (!isDemo) tgActiveGameWatch.set(String(chatId), { gameId, mode: chosenMode, msgId: editMsgId || null, at: Date.now() });
     const lines = [
       (isDemo ? '🔔 <b>DEMO · SPIDERMAN AI · ' : '🤖 <b>SPIDERMAN AI · ') + catBadge + ' ' + escHtmlTg(g.name) + '</b>',
       '━━━━━━━━━━━━━━━━━━━━━━'
@@ -1801,7 +1822,7 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
       const stored = st.preds[st.preds.length - 1];
       const np = stored && Number(stored.sid) > latestSid ? stored : null;
       const prevPred = latest ? st.preds.find((p) => Number(p.sid) === latestSid) : null;
-      const mLabel = m === 'md5' ? '🔐 BÀN MD5' : '🎰 BÀN THƯỜNG';
+      const mLabel = modeLabelOf(m);
       const sum50 = summarise(st, 50);
 
       lines.push('💠 <b>' + mLabel + '</b>');
@@ -1844,13 +1865,17 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
     lines.push('🕒 Cập nhật: <code>' + new Date().toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) + '</code> (GMT+7)');
     out = lines.join('\n');
   }
-  const backCat = (gameId === 'baccarat' || gameId === 'xoso') ? 'tg:cats' : ('tg:cat:' + (GAMES[gameId].category || 'taixiu'));
+  const gObj = GAMES[gameId];
+  const gModes = gObj ? Object.keys(gObj.feeds || {}) : [];
+  const activeMode = (selectedTable && gObj && gObj.feeds && gObj.feeds[selectedTable]) ? selectedTable : gModes[0];
+  const backCat = (gameId === 'baccarat' || gameId === 'xoso') ? 'tg:cats' : ('tg:cat:' + ((gObj && gObj.category) || 'taixiu'));
+  const refreshCb = (gModes.length > 1 && activeMode) ? ('tg:gm:' + gameId + ':' + activeMode) : ('tg:game:' + gameId);
+  const backTarget = (gModes.length > 1) ? ('tg:game:' + gameId) : backCat;
   const kb = isDemo
     ? [[tgBtn('💎 Mua Gói VIP', 'tg:shop', 'success'), tgBtn('🎁 Nhập Giftcode', 'tg:ask:gift', 'primary')], [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]]
     : [
-        [tgBtn('🔄 Làm mới', 'tg:game:' + gameId, 'success'), tgBtn('⬅️ Quay lại', backCat, 'danger')],
-        ...(gameId === 'lc79' ? [[tgBtn('🔥 Auto Cược LC79', 'tg:autobet', 'success')]] : []),
-        [tgBtn('🏠 Menu chính', 'tg:home', 'primary')]
+        [tgBtn('🔄 Làm mới', refreshCb, 'success'), tgBtn(gModes.length > 1 ? '🔀 Đổi bàn (MD5/TX)' : '⬅️ Quay lại', backTarget, 'danger')],
+        ...(gModes.length > 1 ? [[tgBtn('⬅️ Chọn sảnh khác', backCat, 'primary'), tgBtn('🏠 Menu chính', 'tg:home', 'danger')]] : [[tgBtn('🏠 Menu chính', 'tg:home', 'primary')]])
       ];
   const sentRes = await sendFreshTgMessage(cfg, chatId, { parse_mode: 'HTML', text: out, reply_markup: { inline_keyboard: kb } }, editMsgId);
   if (!isDemo && sentRes && sentRes.result && sentRes.result.message_id) {
@@ -2044,6 +2069,7 @@ async function handleTgUpdate(upd, cfg) {
     if (data.startsWith('tg:cat:')) { const vip = getTgVipInfo(chatId); if (!vip.ok) { await sendTgNoVip(cfg, chatId, msgId); return; } tgActiveGameWatch.delete(chatId); await sendTgGameList(cfg, chatId, data.slice(7), msgId); return; }
     if (data.startsWith('tg:game:')) { await sendTgPrediction(cfg, chatId, data.slice(8), msgId, false, null); return; }
     if (data.startsWith('tg:bcr:table:')) { await sendTgPrediction(cfg, chatId, 'baccarat', msgId, false, data.slice(13)); return; }
+    if (data.startsWith('tg:gm:')) { const rest = data.slice(6); const idx = rest.lastIndexOf(':'); if (idx > 0) await sendTgPrediction(cfg, chatId, rest.slice(0, idx), msgId, false, rest.slice(idx + 1)); return; }
     if (data === 'tg:shop') { tgActiveGameWatch.delete(chatId); await sendTgShopMenu(cfg, chatId, msgId); return; }
     if (data === 'tg:pkg_history') { tgActiveGameWatch.delete(chatId); await sendTgPackageHistory(cfg, chatId, msgId); return; }
     if (data.startsWith('tg:buy:')) {
@@ -3536,7 +3562,7 @@ function notifyTgGameWatchers(game) {
   for (const [cId, w] of tgActiveGameWatch.entries()) {
     if (!w || w.gameId !== game) continue;
     if (now - w.at > 2 * 60 * 60 * 1000) { tgActiveGameWatch.delete(cId); continue; }
-    sendTgPrediction(cfg, cId, game, w.msgId || null, false, w.table || null).catch(() => {});
+    sendTgPrediction(cfg, cId, game, w.msgId || null, false, w.mode || w.table || null).catch(() => {});
   }
 }
 
