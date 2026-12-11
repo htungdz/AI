@@ -82,6 +82,18 @@ function analyzeAutoBet(sessions, opts) {
       };
     }
   }
+  if (n >= 8) {
+    var tail5 = S.slice(n - 5).join('');
+    if (tail5 === 'TXTTX' || tail5 === 'XTXXT') {
+      var p12 = tail5 === 'TXTTX' ? 'T' : 'X';
+      return {
+        version: VERSION, pick: p12, side: p12 === 'T' ? 'TÀI' : 'XỈU',
+        inverted: false, prob: 0.70, conf: 40, pct: 70.0, level: 'STRONG', skip: false,
+        guard: missStreak >= 3 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
+        cau: 'AUTO CẦU 1-2 (' + tail5 + ')', agree: 74, n: n, why: 'autobet-v14-12'
+      };
+    }
+  }
 
   var sigS = learned.sigStats;
   if (n >= 45 && sigS && sigS.count >= 8) {
