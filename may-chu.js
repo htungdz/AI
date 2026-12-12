@@ -1744,9 +1744,7 @@ async function sendTgPrediction(cfg, chatId, gameId, editMsgId, isDemo, selected
       const sum50 = summarise(st, 50);
 
       lines.push('💠 <b>' + mLabel + '</b>');
-      if (st.sessions.length < 100) {
-        lines.push('<blockquote>🛠️ <b>Game đang bảo trì &amp; tích lũy dữ liệu cầu!</b>\n📊 Tiến độ: <b>' + st.sessions.length + '/100 phiên</b>\n⏳ Hệ thống tự mở dự đoán ngay khi tích đủ <b>100 phiên</b>. Các tính năng khác (Auto Cược, Phân tích Hash, Nạp/VIP) vẫn hoạt động bình thường!</blockquote>');
-      } else if (np) {
+      if (np) {
         const isTai = np.side === 'Tài' || np.pick === 'T';
         const sideBadge = isTai ? '🔴 TÀI' : '🔵 XỈU';
         const pctVal = Number(np.confidence || np.pct || 60);
@@ -3549,7 +3547,7 @@ function advance(game, mode, rows) {
   const info = streakInfo(st);
   let pred = null;
 
-  if (st.sessions.length >= 100) {
+  if (st.sessions.length >= 1) {
     const ctxRows = st.sessions.slice(-240);
     const a = Engine.analyze(ctxRows, {
       game, mode, missStreak: info.ms, recentMiss: info.recentMiss,
@@ -3582,10 +3580,10 @@ function advance(game, mode, rows) {
 function backfill(game, mode) {
   const st = loadStore(game, mode);
   const ss = st.sessions;
-  if (ss.length < 100) return;
+  if (ss.length < 20) { if (ss.length >= 1) advance(game, mode, ss); return; }
   const graded = st.preds.filter((p) => p.hit === true || p.hit === false).length;
   if (graded >= 40) {
-    if (ss.length >= 100) advance(game, mode, ss);
+    if (ss.length >= 1) advance(game, mode, ss);
     return;
   }
 
@@ -3627,7 +3625,7 @@ function backfill(game, mode) {
   }
   // Create the next-session prediction from the latest cached result even if the upstream
   // API cannot be reached during startup. The feed status remains explicitly offline/stale.
-  if (st.sessions.length >= 100) advance(game, mode, st.sessions);
+  if (st.sessions.length >= 1) advance(game, mode, st.sessions);
 }
 
 function invertFlag(st) {
