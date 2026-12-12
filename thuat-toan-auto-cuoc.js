@@ -1,93 +1,122 @@
 'use strict';
-/* THUẬT TOÁN AUTO CƯỢC LC79 (BÀN MD5 & BÀN HŨ) — GỌN NHẸ, MẠNH MẼ, KHÔNG NGHỈ TAY NÀO, CHỐNG GÃY > 3 TAY */
+/* THUẬT TOÁN AUTO CƯỢC LC79 (MD5 & HŨ) v17.0 — 5 CHUYÊN GIA + ĐỌC LỊCH SỬ CẦU KHUÔN & BỆT
+ * 1. Bám bệt / Trend (mạnh trên chuỗi bệt LC79)
+ * 2. Cầu Đảo 1-1 / Hồi quy
+ * 3. Cầu Khuôn lịch sử 120 phiên (dò mẫu 4-5 tay & chuỗi nhịp lặp trong lịch sử)
+ * 4. Markov-2 chuyển tiếp
+ * 5. Áp lực tổng điểm xúc xắc
+ */
 var U = require('./thuat-toan-tien-ich');
-var VERSION = '15.0';
+var VERSION = '17.0';
 
-
-function smartRecoverPick(S, basePick, n) {
-  // Đánh giá 8 tay gần nhất xem Follow (S[i-1]), Opp (opp(S[i-1])) hay 2-2 đang ăn nhịp
-  var winF = 0, winO = 0, start = Math.max(1, n - 8);
-  for (var i = start; i < n; i++) {
-    if (S[i] === S[i - 1]) winF++; else winO++;
+function findTemplatePick(S, idx) {
+  // Đọc lịch sử tối đa 140 phiên trước idx để tìm khuôn lặp 5 tay hoặc 4 tay hoặc 3 tay
+  var start = Math.max(0, idx - 140);
+  for (var len = 5; len >= 3; len--) {
+    if (idx < len + 2) continue;
+    var pat = S.slice(idx - len, idx).join('');
+    var wT = 0, wX = 0, cnt = 0;
+    for (var i = start + len; i < idx; i++) {
+      if (S.slice(i - len, i).join('') === pat) {
+        var wt = 0.6 + 1.4 * ((i - start) / Math.max(1, idx - start));
+        if (S[i] === 'T') wT += wt; else wX += wt;
+        cnt++;
+      }
+    }
+    if (cnt >= 2 && Math.abs(wT - wX) >= 0.6) {
+      return wT > wX ? 'T' : 'X';
+    }
   }
-  if (winF >= winO + 2) return S[n - 1];
-  if (winO >= winF + 2) return U.opp(S[n - 1]);
-  return U.opp(basePick);
+  return null;
 }
 
-function pickCoreAuto(S, sums, n, missStreak) {
-  var curRes = S[n - 1], oppRes = U.opp(curRes);
-  if (n < 15) {
-    var t = 0;
-    for (var i = 0; i < n; i++) if (S[i] === 'T') t++;
-    var pk = t > n / 2 ? 'X' : (t < n / 2 ? 'T' : oppRes);
-    return { pick: pk, pct: 60, cau: 'AUTO KHỞI ĐỘNG', agree: 65, why: 'short' };
+function expertPredictions(S, sums, idx) {
+  var cur = S[idx - 1], opp = U.opp(cur);
+
+  // 1. TREND / BỆT (rất hợp cầu bệt LC79)
+  var k = 1;
+  for (var i = idx - 2; i >= 0 && S[i] === cur; i--) k++;
+  var tCnt = 0, wStart = Math.max(0, idx - 8);
+  for (var j = wStart; j < idx; j++) if (S[j] === 'T') tCnt++;
+  var pTrend = k >= 2 ? cur : (tCnt > (idx - wStart) / 2 ? 'T' : (tCnt < (idx - wStart) / 2 ? 'X' : cur));
+
+  // 2. CHOP 1-1
+  var pChop = opp;
+
+  // 3. CẦU KHUÔN LỊCH SỬ (2-2, 1-2, hoặc khuôn lặp từ 140 phiên trước)
+  var pKhuon = findTemplatePick(S, idx);
+  if (!pKhuon && idx >= 4) {
+    var t4 = S.slice(idx - 4, idx).join('');
+    if (t4 === 'TTXX') pKhuon = 'T';
+    else if (t4 === 'XXTT') pKhuon = 'X';
+  }
+  if (!pKhuon) pKhuon = cur;
+
+  // 4. MARKOV-2 (đọc 80 phiên trước)
+  var pMk = opp;
+  if (idx >= 4) {
+    var mKey = S[idx - 2] + S[idx - 1], mT = 0, mX = 0;
+    for (var mi = Math.max(2, idx - 80); mi < idx; mi++) {
+      if (S[mi - 2] + S[mi - 1] === mKey) { if (S[mi] === 'T') mT++; else mX++; }
+    }
+    pMk = mT > mX ? 'T' : (mX > mT ? 'X' : cur);
   }
 
-  var mw = U.calcMultiWindow(S, sums);
-  var learned = U.learnContinuous(S, 0.014);
-  var K = learned.K;
+  // 5. DICE SUM Z-SCORE
+  var sLast = sums[idx - 1] || 10.5, s3 = 0, c3 = Math.min(3, idx);
+  for (var d = idx - c3; d < idx; d++) s3 += (sums[d] || 10.5);
+  var avg3 = s3 / c3;
+  var pDice = (sLast >= 15 || avg3 >= 12.2) ? 'X' : ((sLast <= 6 || avg3 <= 8.8) ? 'T' : (avg3 >= 10.5 ? 'T' : 'X'));
 
-  if (mw.flips10 >= 6) {
-    return {
-      pick: oppRes,
-      pct: U.clamp(66 + (mw.flips10 - 6) * 3.2 + (mw.flips20 >= 11 ? 2 : 0), 66, 81),
-      cau: 'AUTO CẦU 1-1 (' + mw.flips10 + '/10) -> ĐẢO',
-      agree: 80, why: 'chop-11'
-    };
+  return [pTrend, pChop, pKhuon, pMk, pDice];
+}
+
+var EXP_NAMES = ['BÁM CẦU BỆT', 'CẦU ĐẢO 1-1', 'CẦU KHUÔN LỊCH SỬ', 'MARKOV LỊCH SỬ', 'ĐIỂM XÚC XẮC'];
+
+function metaSelect(S, sums, n, missStreak) {
+  if (n < 6) {
+    return { pick: S[n - 1], pct: 58, cau: 'KHỞI ĐỘNG NHANH', agree: 60, why: 'short' };
   }
-  if (n >= 6) {
-    var t4 = S.slice(n - 4).join('');
-    if (t4 === 'TTXX' || t4 === 'XXTT') {
-      return { pick: t4 === 'TTXX' ? 'T' : 'X', pct: 72, cau: 'AUTO CẦU 2-2 (' + t4 + ')', agree: 76, why: 'p22' };
+
+  var evalLen = Math.min(22, n - 4);
+  var start = n - evalLen;
+  var scores = [0, 0, 0, 0, 0];
+  var recMiss = [0, 0, 0, 0, 0];
+
+  for (var i = start; i < n; i++) {
+    var preds = expertPredictions(S, sums, i);
+    var w = 0.6 + 1.5 * ((i - start + 1) / evalLen);
+    for (var e = 0; e < 5; e++) {
+      if (preds[e] === S[i]) { scores[e] += w; recMiss[e] = 0; }
+      else { scores[e] -= w * 0.65; recMiss[e]++; }
     }
   }
-  if (n >= 8) {
-    var t5 = S.slice(n - 5).join('');
-    if (t5 === 'TXTTX' || t5 === 'XTXXT') {
-      return { pick: t5 === 'TXTTX' ? 'T' : 'X', pct: 70.5, cau: 'AUTO CẦU 1-2 (' + t5 + ')', agree: 74, why: 'p12' };
-    }
+
+  var nowPreds = expertPredictions(S, sums, n);
+  var ranked = [0, 1, 2, 3, 4].map(function (e) {
+    var adj = scores[e] - (recMiss[e] >= 2 ? 1.8 * recMiss[e] : 0);
+    return { e: e, adj: adj, raw: scores[e], miss: recMiss[e], pick: nowPreds[e] };
+  }).sort(function (a, b) { return b.adj - a.adj; });
+
+  var best = ranked[0];
+  if (missStreak >= 2 && best.miss >= 1 && ranked[1].adj > ranked[0].adj - 2.6) {
+    best = ranked[1];
   }
 
-  var sigS = learned.sigStats;
-  if (n >= 40 && sigS && sigS.count >= 8) {
-    var pT = (sigS.tiep + 1) / (sigS.tiep + sigS.nguoc + 2);
-    if (pT >= 0.63 || pT <= 0.37) {
-      var f = pT >= 0.63;
-      return {
-        pick: f ? curRes : oppRes,
-        pct: U.clamp(58 + 26 * (f ? pT : 1 - pT), 64, 84),
-        cau: 'AUTO HỌC CẦU (' + learned.curSig3 + ')',
-        agree: Math.round((f ? pT : 1 - pT) * 100), why: f ? 'sig3-f' : 'sig3-b'
-      };
-    }
+  var voteT = 0, voteX = 0;
+  for (var k = 0; k < 5; k++) {
+    var wt = Math.max(0.2, ranked[k].adj + 4);
+    if (ranked[k].pick === 'T') voteT += wt; else voteX += wt;
   }
+  var agreeRatio = Math.max(voteT, voteX) / Math.max(0.1, voteT + voteX);
+  var pct = U.clamp(62 + Math.max(0, best.raw) * 1.2 + (agreeRatio - 0.5) * 20, 61, 84);
 
-  var stS = learned.streakStats;
-  var pBrk = (stS && stS.count >= 8) ? (stS.brk + 1) / (stS.brk + stS.cont + 2) : 0.60;
-  if (K >= 4) {
-    var followStreak = K <= 5 && pBrk < 0.62;
-    return {
-      pick: followStreak ? curRes : oppRes,
-      pct: U.clamp(65 + (K - 3) * 2.5, 65, 82),
-      cau: followStreak ? ('AUTO BÁM BỆT (' + K + ' TAY)') : ('AUTO BẺ BỆT TAY ' + (K + 1)),
-      agree: 76, why: followStreak ? 'streak-f' : 'streak-b'
-    };
-  }
-
-  var mk = learned.markov2Stats;
-  var mkScore = (mk && mk.count >= 5) ? (((mk.t + 1) / (mk.t + mk.x + 2)) - 0.5) * 2.8 : 0;
-  var ewmaScore = ((0.5 - mw.ewmaFast) * 0.65 + (0.5 - mw.ewmaSlow) * 0.35) * 4.4;
-  var zScore = -Math.tanh((0.6 * mw.z3 + 0.4 * mw.z6) / 1.45);
-  var balScore = (5 - mw.countTai10) / 5;
-  var score = 0.30 * U.clamp(mkScore, -1, 1) + 0.32 * U.clamp(ewmaScore, -1, 1) + 0.22 * U.clamp(zScore, -1, 1) + 0.16 * U.clamp(balScore, -1, 1);
-
-  var pk = score >= 0 ? 'T' : 'X';
-  var pct = U.clamp(61 + Math.abs(score) * 16, 61, 78);
   return {
-    pick: pk, pct: Math.round(pct * 10) / 10,
-    cau: 'AUTO ĐA TẦNG (' + mw.countTai10 + '/10 TÀI)',
-    agree: Math.round(U.clamp(64 + Math.abs(score) * 28, 62, 88)), why: 'ensemble'
+    pick: best.pick,
+    pct: Math.round(pct * 10) / 10,
+    cau: EXP_NAMES[best.e] + (missStreak >= 2 ? ' (ĐỔI NHỊP)' : ''),
+    agree: Math.round(agreeRatio * 100),
+    why: 'meta-e' + best.e
   };
 }
 
@@ -96,7 +125,6 @@ function analyzeAutoBet(sessions, opts) {
   var ctx = U.buildContext(sessions || []);
   var S = ctx.S, sums = ctx.sums, n = ctx.n;
   var missStreak = Number(opts.missStreak || 0);
-
   if (n === 0) {
     return {
       version: VERSION, pick: 'T', side: 'TÀI', prob: 0.55, conf: 10,
@@ -104,44 +132,14 @@ function analyzeAutoBet(sessions, opts) {
       guard: 'SAFE', need: 50, missStreak: 0, cool: 0, why: 'empty'
     };
   }
-
-  var res = pickCoreAuto(S, sums, n, missStreak);
-  var pick = res.pick;
-  var pct = res.pct;
-  var cau = res.cau;
-  var inverted = false;
-
-  // Bảo vệ gãy chuỗi: >= 2-3 tay tự chọn nhịp ăn 8 tay gần nhất để cắt chuỗi gãy ngay
-  if (missStreak >= 3) {
-    pick = smartRecoverPick(S, pick, n);
-    inverted = true;
-    pct = Math.max(66, Math.min(76, pct));
-    cau = '🔄 CỨU CẦU CẮT GÃY (' + missStreak + ' TAY) · ' + cau;
-  } else if (missStreak === 2 && pct < 69) {
-    pick = smartRecoverPick(S, pick, n);
-    inverted = true;
-    cau = '🛡️ CHỈNH NHỊP TAY 3 · ' + cau;
-  }
-
+  var res = metaSelect(S, sums, n, missStreak);
   return {
-    version: VERSION,
-    pick: pick,
-    side: pick === 'T' ? 'TÀI' : 'XỈU',
-    inverted: inverted,
-    prob: Math.round(pct * 10) / 1000,
-    conf: Math.round((pct - 50) * 2),
-    pct: Math.round(pct * 10) / 10,
-    level: pct >= 67 ? 'STRONG' : 'PLAY',
-    skip: false,
-    guard: missStreak >= 2 ? 'WATCH' : 'SAFE',
-    need: 50,
-    missStreak: missStreak,
-    cool: 0,
-    cau: cau,
-    agree: res.agree,
-    n: n,
-    why: res.why + (inverted ? '-inv' : '')
+    version: VERSION, pick: res.pick, side: res.pick === 'T' ? 'TÀI' : 'XỈU',
+    inverted: false, prob: Math.round(res.pct * 10) / 1000, conf: Math.round((res.pct - 50) * 2),
+    pct: res.pct, level: res.pct >= 67 ? 'STRONG' : 'PLAY', skip: false,
+    guard: missStreak >= 2 ? 'WATCH' : 'SAFE', need: 50, missStreak: missStreak, cool: 0,
+    cau: res.cau, agree: res.agree, n: n, why: res.why
   };
 }
 
-module.exports = { VERSION: VERSION, analyzeAutoBet: analyzeAutoBet };
+module.exports = { VERSION: VERSION, analyzeAutoBet: analyzeAutoBet, metaSelect: metaSelect };
