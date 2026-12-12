@@ -2155,11 +2155,50 @@ async function handleTgUpdate(upd, cfg) {
         return;
       }
       if (data === 'tg:ab:logout') {
-        s.running = false; s.loggedIn = false; s.accessToken = ''; s.connected = false;
+        s.autoEnabled = false;
+        s.running = false;
+        s.loggedIn = false;
+        s.connected = false;
+        s.status = 'disconnected';
+        try {
+          if (s.tables) {
+            for (const mKey of Object.keys(s.tables)) {
+              const tbl = s.tables[mKey];
+              if (tbl && tbl.retryTimer) { clearTimeout(tbl.retryTimer); tbl.retryTimer = null; }
+              if (tbl && tbl.socket) { try { tbl.socket.removeAllListeners(); tbl.socket.disconnect(); } catch (_) {} }
+            }
+          }
+          if (s.socket) { try { s.socket.removeAllListeners(); s.socket.disconnect(); } catch (_) {} }
+        } catch (_) {}
+        s.socket = null;
+        s.tables = null;
+        s.username = '';
+        s.nickname = '';
+        s.accessToken = '';
+        s.lc79AccessToken = '';
+        s.lc79Jwt = '';
+        s.balance = 0;
+        s.profit = 0;
+        s.lastRoundProfit = null;
+        s.lossStreak = 0;
+        s.winStreak = 0;
+        s.totalBets = 0;
+        s.winBets = 0;
+        s.loseBets = 0;
+        s.sessionHistory = [];
+        s.log = [];
+        s.pendingBet = null;
+        s.lastConfirmedBet = null;
+        s.lastBetMsgId = {};
+        if (s.sentSessions) s.sentSessions.clear();
+        if (s.processingSessions) s.processingSessions.clear();
+        if (s.settledSessions) s.settledSessions.clear();
+        deleteAutoSessionStore(s);
+        autoBetSessions.delete(s.id);
         tgInputState.delete(chatId);
         await sendFreshTgMessage(cfg, chatId, {
           parse_mode: 'HTML',
-          text: '🔌 <b>ĐÃ NGẮT KẾT NỐI TÀI KHOẢN LC79</b>\n<blockquote>ℹ️ Phiên Auto Cược đã dừng an toàn. Bấm nút bên dưới nếu muốn đăng nhập lại.</blockquote>',
+          text: '🔌 <b>ĐÃ ĐĂNG XUẤT &amp; XÓA SẠCH DỮ LIỆU LC79</b>\n<blockquote>🧹 Đã xóa toàn bộ số dư, thống kê lãi/lỗ và lịch sử phiên cũ. Bấm nút bên dưới để đăng nhập tài khoản mới.</blockquote>',
           reply_markup: { inline_keyboard: [[tgBtn('🔥 Đăng nhập LC79', 'tg:ab:login', 'success')], [tgBtn('🏠 Menu chính', 'tg:home', 'danger')]] }
         }, msgId);
         return;
@@ -4300,60 +4339,40 @@ function computeAutoStake(s, pred) {
   let note = '';
 
   if (strat === 'auto_pro') {
-    const cap60 = bal > 0 ? Math.max(1000, Math.floor((bal * 0.60) / 1000) * 1000) : maxSt;
-    // Vốn nhỏ dưới 5.000 Win -> tự điều chỉnh theo min 1.000 và đánh to <= 60% khi gặp cầu đẹp
+    const prof = Number((s && s.profit) || 0);
+    const cap20 = bal > 0 ? Math.max(1000, Math.floor((bal * 0.20) / 1000) * 1000) : maxSt;
+    const unit = bal > 0
+      ? Math.max(1000, Math.min(base, Math.floor((bal * 0.08) / 1000) * 1000 || 1000))
+      : base;
+
     if (bal > 0 && bal < 5000) {
-      if (pct >= 72) {
-        const microBig = Math.min(cap60, bal >= 3500 ? 2000 : 1000);
-        return {
-          amount: Math.max(1000, microBig),
-          mult: Math.round((Math.max(1000, microBig) / 1000) * 10) / 10,
-          note: '🔥 Vốn nhỏ AI tay to (' + pct.toFixed(0) + '% · ≤60%)'
-        };
-      }
-      return { amount: 1000, mult: 1, note: '🛡️ Vốn nhỏ AI xoay vòng (1.000)' };
-    }
-
-    // Cầu siêu đẹp (>= 76%) hoặc cầu đẹp (>= 72%) khi không bị chuỗi thua -> tự đánh tay siêu to (<= 60% vốn)
-    if (pct >= 76) {
-      const ratio = turbo ? 0.58 : 0.50;
-      const byBal = bal > 0 ? Math.floor((bal * ratio) / 1000) * 1000 : base * 5;
-      const superAmt = Math.max(1000, Math.min(cap60, Math.max(base * 4, byBal)));
+      const microAmt = (ls >= 1 || pct >= 72) && bal >= 3000 ? 2000 : 1000;
       return {
-        amount: Math.min(superAmt, maxSt),
-        mult: Math.round((superAmt / base) * 10) / 10,
-        note: '🚀 AI Cầu siêu đẹp (' + pct.toFixed(0) + '% · ' + (bal > 0 ? Math.round((superAmt / bal) * 100) + '% vốn' : 'x4+') + ')'
-      };
-    }
-    if (pct >= 72) {
-      const ratio = turbo ? 0.42 : 0.32;
-      const byBal = bal > 0 ? Math.floor((bal * ratio) / 1000) * 1000 : base * 3;
-      const bigAmt = Math.max(1000, Math.min(cap60, Math.max(base * 2.5, byBal)));
-      return {
-        amount: Math.min(bigAmt, maxSt),
-        mult: Math.round((bigAmt / base) * 10) / 10,
-        note: '🔥 AI Cầu đẹp (' + pct.toFixed(0) + '% · ' + (bal > 0 ? Math.round((bigAmt / bal) * 100) + '% vốn' : 'x3') + ')'
+        amount: microAmt,
+        mult: Math.round((microAmt / 1000) * 10) / 10,
+        note: microAmt > 1000 ? '🧠 AI Vốn nhỏ gỡ nhẹ (2.000)' : '🛡️ AI Vốn nhỏ giữ nhịp (1.000)'
       };
     }
 
-    if (ws >= 1) {
-      mult = turbo ? (ws === 1 ? 2.5 : (ws === 2 ? 3.5 : 4.5)) : (ws === 1 ? 2.0 : (ws === 2 ? 3.0 : 4.0));
-      note = (turbo ? '⚡ Turbo AI x' : '🧠 Vốn AI x') + mult + ' (Thắng ' + ws + ' tay)';
-    } else if (ls >= 1) {
-      mult = ls === 1 ? 0.70 : (ls === 2 ? 0.45 : 0.30);
-      note = '🛡️ Vốn AI x' + mult + ' (Thủ thua ' + ls + ' tay)';
+    const niceBonus = pct >= 72 ? 0.15 : 0;
+    if (ls >= 1 || prof < 0) {
+      if (ls >= 4) { mult = 1.4; note = '🛡️ AI Bảo toàn vốn (x1.4)'; }
+      else if (ls === 3) { mult = 2.0 + niceBonus; note = '📈 AI Gỡ nhẹ tay 3 (x' + mult.toFixed(2) + ')'; }
+      else if (ls === 2) { mult = 1.65 + niceBonus; note = '📈 AI Gỡ nhẹ tay 2 (x' + mult.toFixed(2) + ')'; }
+      else { mult = 1.3 + niceBonus; note = '📈 AI Gỡ nhẹ tay 1 (x' + mult.toFixed(2) + ')'; }
+    } else if (ws >= 1) {
+      const tAdd = turbo ? 0.15 : 0;
+      if (ws >= 3) { mult = 1.7 + tAdd + niceBonus; note = '💰 AI Tích lãi bậc 3 (x' + mult.toFixed(2) + ')'; }
+      else if (ws === 2) { mult = 1.45 + tAdd + niceBonus; note = '💰 AI Tích lãi bậc 2 (x' + mult.toFixed(2) + ')'; }
+      else { mult = 1.2 + tAdd + niceBonus; note = '💰 AI Tích lãi bậc 1 (x' + mult.toFixed(2) + ')'; }
     } else {
-      // Tự điều chỉnh tay mở theo vốn (nếu vốn vừa/nhỏ thì không vượt 15% vốn)
-      note = '🧠 Vốn AI x1.0';
+      mult = pct >= 73 ? 1.2 : 1.0;
+      note = mult > 1 ? '🧠 AI Vào nhịp đẹp (x1.2)' : '🧠 AI Khởi động (x1.0)';
     }
-    let raw = Math.max(1000, Math.round((base * mult) / 1000) * 1000);
-    if (bal > 0) {
-      if (ls === 0 && ws === 0 && raw > bal * 0.25) {
-        raw = Math.max(1000, Math.floor((bal * 0.20) / 1000) * 1000);
-      }
-      raw = Math.min(raw, cap60);
-    }
-    return { amount: Math.min(raw, maxSt), mult: Math.round((raw / base) * 10) / 10, note };
+
+    let raw = Math.max(1000, Math.round((unit * mult) / 1000) * 1000);
+    if (bal > 0) raw = Math.min(raw, cap20);
+    return { amount: Math.min(raw, maxSt), mult: Math.round((raw / Math.max(1000, unit)) * 10) / 10, note };
   }
 
   if (strat === 'flat') {
